@@ -25,15 +25,15 @@
         android:theme="@style/Theme.Alden"
         android:usesCleartextTraffic="true">
 
-        <!-- Intro al abrir la app (celulares, tablets y Android TV / Google TV) -->
+        <!-- Pantalla única inicial: intro roja ALDEN + app principal (celular, tablet y TV) -->
         <activity
-            android:name=".AldenIntroActivity"
+            android:name=".MainActivity"
             android:banner="@drawable/tv_banner"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|navigation"
             android:exported="true"
             android:hardwareAccelerated="true"
             android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+            android:windowSoftInputMode="adjustResize">
 
             <!-- Lanzador para celulares y tablets -->
             <intent-filter>
@@ -48,16 +48,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Pantalla principal de Alden -->
-        <activity
-            android:name=".MainActivity"
-            android:banner="@drawable/tv_banner"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|navigation"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize" />
-
     </application>
 
 </manifest>
-
