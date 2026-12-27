@@ -1,0 +1,90 @@
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
+
+async function request(url, options = {}) {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...options,
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { ok: false, error: 'invalid_json', raw: text.slice(0, 200) };
+  }
+  if (!res.ok) {
+    const err = new Error(data?.message || data?.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+  return data;
+}
+
+export const api = {
+  health: () => request('/api/health'),
+  home: () => request('/api/home'),
+  genres: (media = 'movie') => request(`/api/genres?media=${encodeURIComponent(media)}`),
+  discover: ({ media = 'movie', genre = '', year = '', sort = 'popularity.desc', page = 1, anime = false }) => {
+    const qs = new URLSearchParams({
+      media,
+      genre,
+      year,
+      sort,
+      page: String(page),
+      anime: anime ? '1' : '0',
+    });
+    return request(`/api/discover?${qs.toString()}`);
+  },
+  search: (q, page = 1) =>
+    request(`/api/search?q=${encodeURIComponent(q)}&page=${encodeURIComponent(page)}`),
+  title: (media, id) => request(`/api/title/${encodeURIComponent(media)}/${encodeURIComponent(id)}`),
+  season: (tvId, season) =>
+    request(`/api/tv/${encodeURIComponent(tvId)}/season/${encodeURIComponent(season)}`),
+  languages: () => request('/api/languages'),
+  providers: () => request('/api/providers'),
+  stream: ({ media, id, lang = 'es-MX', season = 1, episode = 1, imdbId = '', fresh = false, exclude = [] }) => {
+    const qs = new URLSearchParams({
+      media,
+      id: String(id),
+      lang,
+      season: String(season),
+      episode: String(episode),
+    });
+    if (imdbId) qs.set('imdb_id', imdbId);
+    if (fresh) qs.set('fresh', '1');
+    if (exclude.length) qs.set('exclude', exclude.join(','));
+    return request(`/api/stream?${qs.toString()}`);
+  },
+  subs: ({ tmdbId, imdbId = '', media = 'movie', season, episode, langs = 'es,en' }) => {
+    const qs = new URLSearchParams({ tmdb_id: String(tmdbId), media, langs });
+    if (imdbId) qs.set('imdb_id', imdbId);
+    if (season) qs.set('season', String(season));
+    if (episode) qs.set('episode', String(episode));
+    return request(`/api/subs?${qs.toString()}`);
+  },
+  tvChannels: (refresh = false) => request(`/api/tv/channels${refresh ? '?refresh=1' : ''}`),
+  tvResolve: (source, id) =>
+    request(`/api/tv/resolve?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`),
+  library: () => request('/api/library'),
+  toggleWatchlist: (item) =>
+    request('/api/library/watchlist', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(item),
+    }),
+  saveProgress: (item) =>
+    request('/api/library/progress', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(item),
+    }),
+  clearHistory: (media = '', tmdbId = '') => {
+    const qs = new URLSearchParams();
+    if (media) qs.set('media', media);
+    if (tmdbId) qs.set('tmdb_id', String(tmdbId));
+    return request(`/api/library/history${qs.toString() ? `?${qs.toString()}` : ''}`, {
+      method: 'DELETE',
+    });
+  },
+};
