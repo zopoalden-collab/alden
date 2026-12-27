@@ -10,3 +10,13 @@ data/pluto-channels.json
 data/cf_clearance.json
 data/epic_cookie.txt
 .DS_Store
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+android/build-out/
+*.jks
+*.keystore
+*.apk
+

@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bookmark, BookmarkCheck, Play, X, Youtube } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { isTvMode } from '../lib/tvNav.js';
 import PosterCard from './PosterCard.jsx';
 
 export default function DetailModal({
@@ -12,6 +13,7 @@ export default function DetailModal({
   onSelectTitle,
   onWatchlistChange,
 }) {
+  const playBtnRef = useRef(null);
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -19,6 +21,32 @@ export default function DetailModal({
   const [season, setSeason] = useState(1);
   const [episodes, setEpisodes] = useState([]);
   const [loadingSeason, setLoadingSeason] = useState(false);
+
+  useEffect(() => {
+    const prevFocus = document.activeElement;
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (prevFocus && typeof prevFocus.focus === 'function') {
+        try {
+          prevFocus.focus({ preventScroll: true });
+        } catch {
+          /* noop */
+        }
+      }
+    };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!loading && detail && (isTvMode() || document.documentElement.classList.contains('dpad-active'))) {
+      setTimeout(() => {
+        playBtnRef.current?.focus({ preventScroll: false });
+      }, 40);
+    }
+  }, [loading, detail]);
 
   useEffect(() => {
     setLang(defaultLang || 'es-MX');
@@ -183,7 +211,7 @@ export default function DetailModal({
               </div>
 
               <div className="hero-buttons">
-                <button type="button" className="btn btn-primary" onClick={handlePlayMain}>
+                <button ref={playBtnRef} type="button" className="btn btn-primary" onClick={handlePlayMain}>
                   <Play size={16} fill="currentColor" />
                   {detail.progress?.position > 30 ? 'Continuar viendo' : 'Reproducir'}
                 </button>
