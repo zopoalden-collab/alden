@@ -23,17 +23,18 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -46,20 +47,24 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.net.HttpURLConnection;
+import java.net.URL;
+
 /**
- * Contenedor nativo ligero y universal de Alden para Celulares, Tablets y Android TV.
- * - Integra la intro roja ALDEN (intro_alden.html) mientras conecta en paralelo con el servidor.
- * - Mantiene cookies HttpOnly/SameSite=Strict para el proxy HLS (/api/hls).
- * - Soporta pantalla completa horizontal automática en celulares y control remoto D-pad en TV.
- * - Incluye estado de conexión para despertar Render, manejo offline y URL de servidor configurable.
+ * Contenedor nativo ligero de Alden para Celulares, Tablets y Android TV.
+ * - Usa UN solo WebView a la vez (primero intro roja, luego servidor) para evitar cierres por RAM en TV.
+ * - Despierta Render con un ping HTTP ligero en paralelo durante la intro.
+ * - Captura errores en pantalla para diagnosticar cierres en TV sin necesitar PC.
  */
 public class MainActivity extends Activity {
 
     private static final String PREFS_NAME = "alden_prefs";
     private static final String KEY_SERVER_URL = "server_url";
+    private static final String KEY_LAST_CRASH = "last_crash";
 
     private static final long INTRO_DURATION_MS = 7400L;
     private static final long MAX_INTRO_TIMEOUT_MS = 10500L;
@@ -71,6 +76,8 @@ public class MainActivity extends Activity {
     private static final int COLOR_INK = Color.parseColor("#f6f2f2");
     private static final int COLOR_MUTED = Color.parseColor("#c2b3b3");
     private static final int COLOR_LINE = Color.parseColor("#3df6f2f2");
+
+    private static boolean crashHandlerInstalled = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
@@ -101,7 +108,6 @@ public class MainActivity extends Activity {
     private boolean introDone = false;
     private boolean introTimerStarted = false;
     private boolean splashFadingOut = false;
-    private String pendingErrorDetail = null;
 
     private final Runnable coldStartHint = new Runnable() {
         @Override
@@ -131,51 +137,134 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashHandler();
 
-        requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            WindowManager.LayoutParams lp = getWindow().getAttributes();
-            lp.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            getWindow().setAttributes(lp);
+        try {
+            prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            isTvDevice = detectTvDevice();
+
+            String savedCrash = prefs.getString(KEY_LAST_CRASH, null);
+            if (savedCrash != null && !savedCrash.trim().isEmpty()) {
+                showFatalScreen("Último error detectado en la app:\n\n" + savedCrash, true);
+                return;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !isTvDevice) {
+                try {
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    getWindow().setAttributes(lp);
+                } catch (Throwable ignored) {
+                }
+            }
+
+            if (isTvDevice) {
+                try {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                } catch (Throwable ignored) {
+                }
+            }
+
+            try {
+                getWindow().setBackgroundDrawable(new ColorDrawable(COLOR_BG));
+                getWindow().setStatusBarColor(COLOR_BG);
+                getWindow().setNavigationBarColor(COLOR_BG);
+            } catch (Throwable ignored) {
+            }
+
+            buildLayout();
+            applySystemBarsHidden(true);
+            updateKeepScreenOn();
+
+            // Despierta Render en segundo plano sin abrir un segundo WebView
+            wakeServerInBackground(getServerUrl());
+
+            // Arranca únicamente el WebView de la intro
+            startIntroWebView();
+        } catch (Throwable t) {
+            showFatalScreen("Error al iniciar Alden:\n\n" + Log.getStackTraceString(t), false);
         }
+    }
 
-        prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        isTvDevice = detectTvDevice();
-
-        if (isTvDevice) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        }
-
-        getWindow().setBackgroundDrawable(new ColorDrawable(COLOR_BG));
-        getWindow().setStatusBarColor(COLOR_BG);
-        getWindow().setNavigationBarColor(COLOR_BG);
-
-        buildLayout();
-        configureWebView();
-        configureIntroWebView();
-
-        applySystemBarsHidden(true);
-        updateKeepScreenOn();
-
-        loadServer(getServerUrl());
-
-        handler.postDelayed(introFinishRunnable, MAX_INTRO_TIMEOUT_MS);
-        rootLayout.post(() -> {
-            if (!introDone && introWebView != null) {
-                introWebView.loadUrl("file:///android_asset/intro_alden.html");
+    private void installCrashHandler() {
+        if (crashHandlerInstalled) return;
+        crashHandlerInstalled = true;
+        final Context appCtx = getApplicationContext();
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_LAST_CRASH, Log.getStackTraceString(throwable))
+                        .commit();
+            } catch (Throwable ignored) {
+            }
+            if (prev != null) {
+                prev.uncaughtException(thread, throwable);
             }
         });
     }
 
+    private void showFatalScreen(String message, boolean clearSavedOnRetry) {
+        handler.removeCallbacksAndMessages(null);
+        destroyIntroWebView();
+        destroyMainWebView();
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(COLOR_BG);
+        container.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+        TextView heading = new TextView(this);
+        heading.setText("Error en Alden");
+        heading.setTextColor(COLOR_ACCENT_BRIGHT);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        container.addView(heading);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        scrollLp.topMargin = dp(12);
+        scrollLp.bottomMargin = dp(16);
+
+        TextView details = new TextView(this);
+        details.setText(message);
+        details.setTextColor(Color.parseColor("#ffb4b4"));
+        details.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        details.setTypeface(Typeface.MONOSPACE);
+        scroll.addView(details);
+        container.addView(scroll, scrollLp);
+
+        Button retryBtn = makeActionButton("Reintentar", true);
+        retryBtn.setOnClickListener(v -> {
+            if (clearSavedOnRetry && prefs != null) {
+                prefs.edit().remove(KEY_LAST_CRASH).commit();
+            }
+            recreate();
+        });
+        container.addView(retryBtn);
+
+        setContentView(container);
+        retryBtn.requestFocus();
+    }
+
     private boolean detectTvDevice() {
-        UiModeManager uiModeManager = (UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
-        if (uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
-            return true;
+        try {
+            UiModeManager uiModeManager = (UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+            if (uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+                return true;
+            }
+        } catch (Throwable ignored) {
         }
-        PackageManager pm = getPackageManager();
-        return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-                && !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+        try {
+            PackageManager pm = getPackageManager();
+            return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                    && !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private int dp(int value) {
@@ -184,6 +273,7 @@ public class MainActivity extends Activity {
     }
 
     private String getServerUrl() {
+        if (prefs == null) return BuildConfig.DEFAULT_SERVER_URL;
         String saved = prefs.getString(KEY_SERVER_URL, BuildConfig.DEFAULT_SERVER_URL);
         return normalizeUrl(saved, BuildConfig.DEFAULT_SERVER_URL);
     }
@@ -251,7 +341,7 @@ public class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         title.setLetterSpacing(0.18f);
-        title.setShadowLayer(22f, 0f, 0f, Color.parseColor("#ccE50914"));
+        title.setShadowLayer(22f, 0f, 0f, Color.parseColor("#cce50914"));
         wrap.addView(title);
 
         View bar = new View(this);
@@ -271,14 +361,6 @@ public class MainActivity extends Activity {
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(COLOR_BG);
 
-        // WebView principal (servidor Alden)
-        webView = new WebView(this);
-        webView.setBackgroundColor(COLOR_BG);
-        webView.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        rootLayout.addView(webView);
-
         fullscreenContainer = new FrameLayout(this);
         fullscreenContainer.setBackgroundColor(Color.BLACK);
         fullscreenContainer.setVisibility(View.GONE);
@@ -287,7 +369,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT));
         rootLayout.addView(fullscreenContainer);
 
-        // Pantalla única inicial: intro roja ALDEN + estado de conexión si el servidor tarda
+        // Pantalla única inicial: intro roja ALDEN + estado de conexión al terminar
         splashOverlay = new FrameLayout(this);
         splashOverlay.setBackgroundColor(COLOR_BG);
         splashOverlay.setClickable(true);
@@ -296,16 +378,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        introWebView = new WebView(this);
-        introWebView.setBackgroundColor(Color.BLACK);
-        introWebView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        introWebView.setVerticalScrollBarEnabled(false);
-        introWebView.setHorizontalScrollBarEnabled(false);
-        splashOverlay.addView(introWebView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // Vista de espera (solo visible si la intro ya terminó y el servidor aún no responde)
         connectingContent = new LinearLayout(this);
         connectingContent.setOrientation(LinearLayout.VERTICAL);
         connectingContent.setGravity(Gravity.CENTER);
@@ -343,7 +415,7 @@ public class MainActivity extends Activity {
         splashOverlay.addView(connectingContent);
         rootLayout.addView(splashOverlay);
 
-        // Pantalla offline / error de conexión con la misma paleta roja/negra
+        // Pantalla offline / error de conexión (misma paleta roja/negra)
         errorOverlay = new LinearLayout(this);
         errorOverlay.setOrientation(LinearLayout.VERTICAL);
         errorOverlay.setGravity(Gravity.CENTER);
@@ -405,36 +477,105 @@ public class MainActivity extends Activity {
         setContentView(rootLayout);
     }
 
+    private void wakeServerInBackground(final String url) {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL target = new URL(url);
+                conn = (HttpURLConnection) target.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setInstanceFollowRedirects(true);
+                conn.getResponseCode();
+            } catch (Throwable ignored) {
+            } finally {
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }).start();
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    private void configureIntroWebView() {
-        WebSettings settings = introWebView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+    private void startIntroWebView() {
+        try {
+            introWebView = new WebView(this);
+            introWebView.setBackgroundColor(Color.BLACK);
+            introWebView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            introWebView.setVerticalScrollBarEnabled(false);
+            introWebView.setHorizontalScrollBarEnabled(false);
 
-        introWebView.addJavascriptInterface(new IntroBridge(), "App");
-        introWebView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                if (!introTimerStarted && !introDone) {
-                    introTimerStarted = true;
-                    handler.removeCallbacks(introFinishRunnable);
-                    handler.postDelayed(introFinishRunnable, INTRO_DURATION_MS);
+            WebSettings settings = introWebView.getSettings();
+            settings.setJavaScriptEnabled(true);
+            settings.setDomStorageEnabled(true);
+            settings.setAllowFileAccess(true);
+            settings.setAllowContentAccess(true);
+            settings.setMediaPlaybackRequiresUserGesture(false);
+            settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+
+            introWebView.addJavascriptInterface(new IntroBridge(), "App");
+            introWebView.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    super.onPageFinished(view, url);
+                    if (!introTimerStarted && !introDone) {
+                        introTimerStarted = true;
+                        handler.removeCallbacks(introFinishRunnable);
+                        handler.postDelayed(introFinishRunnable, INTRO_DURATION_MS);
+                    }
                 }
-            }
 
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                super.onReceivedError(view, request, error);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request.isForMainFrame()) {
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                    super.onReceivedError(view, request, error);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request.isForMainFrame()) {
+                        completeIntro();
+                    }
+                }
+
+                @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                     completeIntro();
+                    return true;
                 }
-            }
-        });
+            });
+
+            splashOverlay.addView(introWebView, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+
+            handler.postDelayed(introFinishRunnable, MAX_INTRO_TIMEOUT_MS);
+            rootLayout.post(() -> {
+                if (!introDone && introWebView != null) {
+                    introWebView.loadUrl("file:///android_asset/intro_alden.html");
+                }
+            });
+        } catch (Throwable ignored) {
+            completeIntro();
+        }
+    }
+
+    private boolean ensureMainWebView() {
+        if (webView != null) return true;
+        try {
+            webView = new WebView(this);
+            webView.setBackgroundColor(COLOR_BG);
+            webView.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            rootLayout.addView(webView, 0);
+            configureWebView();
+            return true;
+        } catch (Throwable t) {
+            webView = null;
+            showFatalScreen("No se pudo iniciar WebView en este dispositivo:\n\n"
+                    + Log.getStackTraceString(t), false);
+            return false;
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -458,9 +599,12 @@ public class MainActivity extends Activity {
             settings.setUserAgentString(ua + suffix);
         }
 
-        CookieManager cookies = CookieManager.getInstance();
-        cookies.setAcceptCookie(true);
-        cookies.setAcceptThirdPartyCookies(webView, true);
+        try {
+            CookieManager cookies = CookieManager.getInstance();
+            cookies.setAcceptCookie(true);
+            cookies.setAcceptThirdPartyCookies(webView, true);
+        } catch (Throwable ignored) {
+        }
 
         webView.addJavascriptInterface(new AldenNativeBridge(), "AldenNative");
 
@@ -487,7 +631,6 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 hadMainFrameError = false;
-                pendingErrorDetail = null;
                 super.onPageStarted(view, url, favicon);
             }
 
@@ -497,20 +640,20 @@ public class MainActivity extends Activity {
                 if (url == null || url.equals("about:blank") || url.startsWith("data:")) return;
                 if (!hadMainFrameError) {
                     pageLoadedOnce = true;
-                    pendingErrorDetail = null;
                     coldStartRetries = 0;
                     handler.removeCallbacks(coldStartHint);
                     handler.removeCallbacks(retryLoadRunnable);
-                    CookieManager.getInstance().flush();
-                    if (introDone) {
-                        revealMainWebView();
+                    try {
+                        CookieManager.getInstance().flush();
+                    } catch (Throwable ignored) {
                     }
+                    revealMainWebView();
                 }
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request.isForMainFrame()) {
                     hadMainFrameError = true;
                     String desc = error != null && error.getDescription() != null
                             ? error.getDescription().toString()
@@ -525,13 +668,25 @@ public class MainActivity extends Activity {
                     hadMainFrameError = true;
                     if (coldStartRetries < 2) {
                         coldStartRetries++;
-                        splashStatus.setText("El servidor está iniciando (" + response.getStatusCode() + "), reintentando…");
+                        if (splashStatus != null) {
+                            splashStatus.setText("El servidor está iniciando (" + response.getStatusCode() + "), reintentando…");
+                        }
                         handler.removeCallbacks(retryLoadRunnable);
                         handler.postDelayed(retryLoadRunnable, 3000L);
                     } else {
                         handleMainFrameFailure("HTTP " + response.getStatusCode());
                     }
                 }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                handler.post(() -> {
+                    destroyMainWebView();
+                    pageLoadedOnce = false;
+                    showErrorOverlay("El visor web se cerró por falta de memoria en la TV.");
+                });
+                return true;
             }
         });
 
@@ -555,8 +710,11 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
                 fullscreenContainer.setVisibility(View.VISIBLE);
-                webView.setVisibility(View.GONE);
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                if (webView != null) webView.setVisibility(View.GONE);
+                try {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                } catch (Throwable ignored) {
+                }
                 applySystemBarsHidden(true);
                 updateKeepScreenOn();
             }
@@ -570,29 +728,26 @@ public class MainActivity extends Activity {
 
     private void completeIntro() {
         handler.post(() -> {
-            if (introDone || isFinishing()) return;
+            if (introDone || isFinishing() || splashOverlay == null) return;
             introDone = true;
             handler.removeCallbacks(introFinishRunnable);
             destroyIntroWebView();
             updateKeepScreenOn();
 
-            if (pageLoadedOnce && pendingErrorDetail == null) {
-                revealMainWebView();
-            } else if (pendingErrorDetail != null) {
-                showErrorOverlay(pendingErrorDetail);
-            } else {
-                connectingContent.setVisibility(View.VISIBLE);
-                splashOverlay.animate().cancel();
-                splashOverlay.setAlpha(1f);
-                splashOverlay.setVisibility(View.VISIBLE);
-                if (isTvDevice) {
-                    splashServerBtn.requestFocus();
-                }
+            connectingContent.setVisibility(View.VISIBLE);
+            splashOverlay.animate().cancel();
+            splashOverlay.setAlpha(1f);
+            splashOverlay.setVisibility(View.VISIBLE);
+            if (isTvDevice && splashServerBtn != null) {
+                splashServerBtn.requestFocus();
             }
+
+            loadServer(getServerUrl());
         });
     }
 
     private void revealMainWebView() {
+        if (errorOverlay == null || splashOverlay == null || webView == null) return;
         errorOverlay.setVisibility(View.GONE);
         connectingContent.setVisibility(View.GONE);
         webView.setVisibility(View.VISIBLE);
@@ -607,8 +762,10 @@ public class MainActivity extends Activity {
                     .alpha(0f)
                     .setDuration(280L)
                     .withEndAction(() -> {
-                        splashOverlay.setVisibility(View.GONE);
-                        splashOverlay.setAlpha(1f);
+                        if (splashOverlay != null) {
+                            splashOverlay.setVisibility(View.GONE);
+                            splashOverlay.setAlpha(1f);
+                        }
                         splashFadingOut = false;
                         if (isTvDevice && webView != null) {
                             webView.requestFocus();
@@ -622,34 +779,56 @@ public class MainActivity extends Activity {
 
     private void destroyIntroWebView() {
         if (introWebView != null) {
-            introWebView.setVisibility(View.GONE);
-            introWebView.removeJavascriptInterface("App");
-            introWebView.stopLoading();
-            introWebView.loadUrl("about:blank");
-            ViewGroup parent = (ViewGroup) introWebView.getParent();
-            if (parent != null) {
-                parent.removeView(introWebView);
+            try {
+                introWebView.setVisibility(View.GONE);
+                introWebView.removeJavascriptInterface("App");
+                introWebView.stopLoading();
+                introWebView.loadUrl("about:blank");
+                ViewGroup parent = (ViewGroup) introWebView.getParent();
+                if (parent != null) {
+                    parent.removeView(introWebView);
+                }
+                introWebView.destroy();
+            } catch (Throwable ignored) {
             }
-            introWebView.destroy();
             introWebView = null;
         }
     }
 
+    private void destroyMainWebView() {
+        if (webView != null) {
+            try {
+                webView.removeJavascriptInterface("AldenNative");
+                webView.stopLoading();
+                webView.loadUrl("about:blank");
+                ViewGroup parent = (ViewGroup) webView.getParent();
+                if (parent != null) {
+                    parent.removeView(webView);
+                }
+                webView.destroy();
+            } catch (Throwable ignored) {
+            }
+            webView = null;
+        }
+    }
+
     private void loadServer(String url) {
+        if (!ensureMainWebView()) return;
         hadMainFrameError = false;
-        pendingErrorDetail = null;
         handler.removeCallbacks(retryLoadRunnable);
-        errorOverlay.setVisibility(View.GONE);
+        if (errorOverlay != null) errorOverlay.setVisibility(View.GONE);
         if (!pageLoadedOnce) {
-            splashStatus.setText("Conectando con Alden…");
-            splashOverlay.animate().cancel();
-            splashFadingOut = false;
-            splashOverlay.setAlpha(1f);
-            splashOverlay.setVisibility(View.VISIBLE);
-            connectingContent.setVisibility(introDone ? View.VISIBLE : View.GONE);
+            if (splashStatus != null) splashStatus.setText("Conectando con Alden…");
+            if (splashOverlay != null) {
+                splashOverlay.animate().cancel();
+                splashFadingOut = false;
+                splashOverlay.setAlpha(1f);
+                splashOverlay.setVisibility(View.VISIBLE);
+            }
+            if (connectingContent != null) connectingContent.setVisibility(View.VISIBLE);
             handler.removeCallbacks(coldStartHint);
             handler.postDelayed(coldStartHint, 6000L);
-            if (introDone && isTvDevice) {
+            if (isTvDevice && splashServerBtn != null) {
                 splashServerBtn.requestFocus();
             }
         }
@@ -658,26 +837,24 @@ public class MainActivity extends Activity {
 
     private void handleMainFrameFailure(String detail) {
         handler.removeCallbacks(coldStartHint);
-        if (!introDone) {
-            pendingErrorDetail = detail;
-            return;
-        }
         showErrorOverlay(detail);
     }
 
     private void showErrorOverlay(String detail) {
-        pendingErrorDetail = null;
+        if (errorOverlay == null || splashOverlay == null) return;
         splashOverlay.animate().cancel();
         splashFadingOut = false;
         splashOverlay.setVisibility(View.GONE);
         splashOverlay.setAlpha(1f);
-        connectingContent.setVisibility(View.GONE);
+        if (connectingContent != null) connectingContent.setVisibility(View.GONE);
         if (!isTvDevice && customView == null) {
             applySystemBarsHidden(false);
         }
-        errorDetail.setText("Servidor: " + getServerUrl() + "\n(" + detail + ")");
+        if (errorDetail != null) {
+            errorDetail.setText("Servidor: " + getServerUrl() + "\n(" + detail + ")");
+        }
         errorOverlay.setVisibility(View.VISIBLE);
-        if (isTvDevice) {
+        if (isTvDevice && retryButton != null) {
             retryButton.requestFocus();
         }
     }
@@ -694,9 +871,12 @@ public class MainActivity extends Activity {
             }
             customViewCallback = null;
         }
-        webView.setVisibility(View.VISIBLE);
+        if (webView != null) webView.setVisibility(View.VISIBLE);
         if (!isTvDevice) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            try {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            } catch (Throwable ignored) {
+            }
             applySystemBarsHidden(false);
         }
         updateKeepScreenOn();
@@ -712,30 +892,33 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void applySystemBarsHidden(boolean hide) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController controller = getWindow().getInsetsController();
-            if (controller != null) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsController controller = getWindow().getInsetsController();
+                if (controller != null) {
+                    if (hide) {
+                        controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                        controller.setSystemBarsBehavior(
+                                WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    } else {
+                        controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    }
+                }
+            } else {
+                View decor = getWindow().getDecorView();
                 if (hide) {
-                    controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                    controller.setSystemBarsBehavior(
-                            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    decor.setSystemUiVisibility(
+                            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
                 } else {
-                    controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
                 }
             }
-        } else {
-            View decor = getWindow().getDecorView();
-            if (hide) {
-                decor.setSystemUiVisibility(
-                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-            } else {
-                decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -833,6 +1016,10 @@ public class MainActivity extends Activity {
             exitCustomFullscreen();
             return;
         }
+        if (errorOverlay == null || splashOverlay == null || webView == null) {
+            handleDoubleBackExit();
+            return;
+        }
         if (errorOverlay.getVisibility() == View.VISIBLE
                 || splashOverlay.getVisibility() == View.VISIBLE) {
             handleDoubleBackExit();
@@ -844,7 +1031,7 @@ public class MainActivity extends Activity {
                     if ("true".equals(value)) {
                         return;
                     }
-                    if (webView.canGoBack()) {
+                    if (webView != null && webView.canGoBack()) {
                         webView.goBack();
                     } else {
                         handleDoubleBackExit();
@@ -884,7 +1071,10 @@ public class MainActivity extends Activity {
         if (webView != null) {
             webView.onPause();
         }
-        CookieManager.getInstance().flush();
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Throwable ignored) {
+        }
         super.onPause();
     }
 
@@ -892,11 +1082,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         destroyIntroWebView();
-        if (webView != null) {
-            webView.stopLoading();
-            webView.destroy();
-            webView = null;
-        }
+        destroyMainWebView();
         super.onDestroy();
     }
 
@@ -935,12 +1121,15 @@ public class MainActivity extends Activity {
         public void toggleLandscape(boolean landscape) {
             if (isTvDevice) return;
             handler.post(() -> {
-                if (landscape) {
-                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                    applySystemBarsHidden(true);
-                } else if (customView == null) {
-                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-                    applySystemBarsHidden(false);
+                try {
+                    if (landscape) {
+                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                        applySystemBarsHidden(true);
+                    } else if (customView == null) {
+                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                        applySystemBarsHidden(false);
+                    }
+                } catch (Throwable ignored) {
                 }
             });
         }
@@ -956,4 +1145,3 @@ public class MainActivity extends Activity {
         }
     }
 }
-
