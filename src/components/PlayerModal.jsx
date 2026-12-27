@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { RefreshCw, Subtitles, X } from 'lucide-react';
+import { Maximize, Minimize, RefreshCw, Subtitles, X } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { getNativeBridge, isTvMode } from '../lib/tvNav.js';
 
 export default function PlayerModal({ session, languages, onClose, onProgressSaved }) {
+  const stageRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const lastSavedRef = useRef(0);
+  const hudTimerRef = useRef(null);
 
   const [lang, setLang] = useState(session.lang || 'es-MX');
   const [loading, setLoading] = useState(true);
@@ -19,8 +22,16 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
   const [excluded, setExcluded] = useState([]);
   const [subsList, setSubsList] = useState([]);
   const [activeSubUrl, setActiveSubUrl] = useState('');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [hudText, setHudText] = useState('');
 
   const isLive = session.mode === 'live';
+
+  const showHud = useCallback((text) => {
+    setHudText(text);
+    if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = setTimeout(() => setHudText(''), 1100);
+  }, []);
 
   const destroyHls = useCallback(() => {
     if (hlsRef.current) {
@@ -164,12 +175,138 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
   }, [activeIdx, destroyHls, isLive, session.startAt, sources, useEmbed]);
 
   useEffect(() => {
+    const bridge = getNativeBridge();
+    try {
+      bridge?.setPlayerActive?.(true);
+    } catch {
+      /* noop */
+    }
+    return () => {
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+      try {
+        bridge?.setPlayerActive?.(false);
+        bridge?.toggleLandscape?.(false);
+      } catch {
+        /* noop */
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const fs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      setIsFullscreen(fs);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = stageRef.current || videoRef.current;
+    if (!el) return;
+    const bridge = getNativeBridge();
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) exit.call(document).catch(() => {});
+      try {
+        bridge?.toggleLandscape?.(false);
+      } catch {
+        /* noop */
+      }
+    } else {
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req) {
+        req.call(el).catch(() => {
+          const vReq = videoRef.current?.requestFullscreen || videoRef.current?.webkitEnterFullscreen;
+          if (vReq) vReq.call(videoRef.current);
+        });
+      } else if (videoRef.current?.webkitEnterFullscreen) {
+        videoRef.current.webkitEnterFullscreen();
+      }
+      try {
+        bridge?.toggleLandscape?.(true);
+      } catch {
+        /* noop */
+      }
+    }
+  }, []);
+
+  const handleMediaAction = useCallback(
+    (action) => {
+      const video = videoRef.current;
+      if (!video) return;
+      if (action === 'toggle') {
+        if (video.paused) {
+          video.play().catch(() => {});
+          showHud('Reproduciendo');
+        } else {
+          video.pause();
+          showHud('En pausa');
+        }
+      } else if (action === 'play') {
+        video.play().catch(() => {});
+        showHud('Reproduciendo');
+      } else if (action === 'pause') {
+        video.pause();
+        showHud('En pausa');
+      } else if (action === 'rw' && !isLive) {
+        video.currentTime = Math.max(0, (video.currentTime || 0) - 10);
+        showHud('-10 s');
+      } else if (action === 'ff' && !isLive) {
+        const next = (video.currentTime || 0) + 10;
+        video.currentTime = video.duration ? Math.min(video.duration, next) : next;
+        showHud('+10 s');
+      }
+    },
+    [isLive, showHud]
+  );
+
+  useEffect(() => {
+    window.__aldenMediaKey = handleMediaAction;
+    return () => {
+      delete window.__aldenMediaKey;
+    };
+  }, [handleMediaAction]);
+
+  useEffect(() => {
+    if (!loading && !error && !useEmbed && isTvMode()) {
+      setTimeout(() => {
+        videoRef.current?.focus({ preventScroll: true });
+      }, 60);
+    }
+  }, [loading, error, useEmbed]);
+
+  useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'f' || e.key === 'F') {
+        toggleFullscreen();
+        return;
+      }
+      const videoFocused = document.activeElement === videoRef.current;
+      if (videoFocused && !useEmbed) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleMediaAction('toggle');
+        } else if (e.key === 'ArrowLeft' && !isLive) {
+          e.preventDefault();
+          handleMediaAction('rw');
+        } else if (e.key === 'ArrowRight' && !isLive) {
+          e.preventDefault();
+          handleMediaAction('ff');
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [handleMediaAction, isLive, onClose, toggleFullscreen, useEmbed]);
 
   const handleTimeUpdate = () => {
     if (isLive || !videoRef.current) return;
@@ -206,23 +343,32 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
   return (
     <div className="player-backdrop" role="dialog" aria-modal="true" aria-label="Reproductor Alden">
       <div className="player-topbar">
-        <div>
-          <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.25rem', fontWeight: 600 }}>
-            {session.title}
-          </div>
-          <div style={{ fontSize: '0.82rem', color: 'var(--ink-secondary)' }}>
+        <div className="player-meta">
+          <div className="player-title">{session.title}</div>
+          <div className="player-subtitle">
             {session.episode_title || (isLive ? 'Transmisión en vivo' : 'Alden Player')}
             {provider ? ` · Fuente: ${provider}` : ''}
           </div>
         </div>
 
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
-          <X size={16} />
-          Cerrar
-        </button>
+        <div className="player-top-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+          >
+            {isFullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+            <span className="hide-xs">{isFullscreen ? 'Salir' : 'Pantalla completa'}</span>
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
+            <X size={16} />
+            Cerrar
+          </button>
+        </div>
       </div>
 
-      <div className="player-stage">
+      <div ref={stageRef} className="player-stage">
         {useEmbed && embeds[0] ? (
           <iframe
             className="player-iframe"
@@ -237,6 +383,7 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
             className="player-video"
             controls
             playsInline
+            tabIndex={0}
             onTimeUpdate={handleTimeUpdate}
           >
             {activeSubUrl && (
@@ -244,6 +391,8 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
             )}
           </video>
         )}
+
+        {hudText && <div className="player-hud">{hudText}</div>}
 
         {loading && (
           <div className="player-status">

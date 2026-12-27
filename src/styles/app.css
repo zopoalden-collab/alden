@@ -978,3 +978,278 @@
     padding-top: 132px;
   }
 }
+
+/* ── Player Topbar / HUD / Mobile ──────────────────────────── */
+.player-backdrop {
+  height: 100dvh;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+}
+
+.player-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.player-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.05rem, 2.2vw, 1.25rem);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-subtitle {
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.player-hud {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 12px 24px;
+  border-radius: var(--radius-pill);
+  background: rgba(13, 12, 11, 0.86);
+  border: 1px solid var(--accent);
+  color: var(--accent-bright);
+  font-weight: 700;
+  font-size: 1.05rem;
+  pointer-events: none;
+  z-index: 6;
+}
+
+/* Safe-area padding para celulares con notch/barra gestual */
+.alden-nav {
+  padding-top: env(safe-area-inset-top);
+  padding-left: max(clamp(16px, 3.5vw, 48px), env(safe-area-inset-left));
+  padding-right: max(clamp(16px, 3.5vw, 48px), env(safe-area-inset-right));
+}
+
+.modal-backdrop {
+  overscroll-behavior: contain;
+  padding:
+    max(10px, env(safe-area-inset-top))
+    max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
+}
+
+.alden-footer {
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+
+/* ── Celulares pequeños (<= 600px) ─────────────────────────── */
+@media (max-width: 600px) {
+  .hide-xs {
+    display: none;
+  }
+
+  .alden-nav {
+    gap: 8px;
+    padding-top: max(10px, env(safe-area-inset-top));
+    padding-bottom: 10px;
+  }
+
+  .nav-brand span {
+    font-size: 1.18rem;
+  }
+
+  .nav-actions {
+    gap: 6px;
+  }
+
+  .nav-search input {
+    width: 118px;
+    padding: 7px 10px 7px 30px;
+    font-size: 0.82rem;
+  }
+
+  .nav-search input:focus {
+    width: 148px;
+  }
+
+  .nav-links {
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .nav-links::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav-link {
+    font-size: 0.84rem;
+    padding: 7px 12px;
+  }
+
+  .hero {
+    min-height: 410px;
+    padding-top: 124px;
+    padding-bottom: 42px;
+  }
+
+  .hero-dots {
+    bottom: 16px;
+  }
+
+  .row-scroll {
+    grid-auto-columns: minmax(134px, 148px);
+    gap: 12px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .poster-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .tv-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .modal-card {
+    max-height: 96dvh;
+    border-radius: var(--radius-md);
+  }
+
+  .detail-banner {
+    min-height: 220px;
+    padding: 20px;
+  }
+
+  .detail-body {
+    padding: 8px 18px 26px;
+  }
+
+  .player-stage {
+    min-height: 200px;
+    border-radius: var(--radius-md);
+  }
+
+  .player-controls-bar {
+    max-height: 26dvh;
+    overflow-y: auto;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .player-controls-bar .lang-picker {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    width: 100%;
+    padding-bottom: 2px;
+  }
+
+  .chip {
+    white-space: nowrap;
+  }
+}
+
+/* ── Foco visible para Control Remoto (Android TV / D-pad) ─── */
+.nav-brand:focus-visible,
+.nav-link:focus-visible,
+.nav-icon-btn:focus-visible,
+.btn:focus-visible,
+.chip:focus-visible,
+.filter-select:focus-visible,
+.poster-card:focus-visible,
+.tv-card:focus-visible,
+.episode-card:focus-visible,
+.modal-close:focus-visible,
+.hero-dot:focus-visible,
+.player-video:focus-visible,
+.nav-search input:focus-visible {
+  outline: 3px solid var(--accent-bright);
+  outline-offset: 3px;
+}
+
+.poster-card:focus-visible {
+  transform: translateY(-4px) scale(1.03);
+}
+
+.poster-card:focus-visible .poster-media {
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 18px 40px -14px rgba(226, 162, 74, 0.45);
+}
+
+.poster-card:focus-visible .poster-hover {
+  opacity: 1;
+}
+
+.tv-card:focus-visible,
+.episode-card:focus-visible {
+  border-color: var(--accent-bright);
+  transform: scale(1.025);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ── Modo Android TV (10-foot UI & overscan seguro) ────────── */
+html.tv-mode {
+  font-size: 18px;
+}
+
+html.tv-mode .alden-nav,
+html.tv-mode .hero,
+html.tv-mode .rows-wrap,
+html.tv-mode .page-pad,
+html.tv-mode .alden-footer {
+  padding-left: max(48px, 4vw);
+  padding-right: max(48px, 4vw);
+}
+
+html.tv-mode .row-scroll {
+  grid-auto-columns: minmax(190px, 224px);
+  gap: 22px;
+  padding: 8px 4px 16px;
+}
+
+html.tv-mode .poster-grid {
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 24px;
+}
+
+html.tv-mode .tv-grid {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px;
+}
+
+html.tv-mode .nav-link,
+html.tv-mode .btn,
+html.tv-mode .chip {
+  min-height: 44px;
+}
+
+html.tv-mode .hero-dot {
+  min-height: 8px;
+}
+
+html.tv-mode .player-backdrop {
+  padding: 28px 40px;
+}
+
+html.tv-mode .poster-card:focus-visible .poster-media {
+  outline: 4px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+html.tv-mode :focus-visible {
+  scroll-margin: 96px 48px;
+}

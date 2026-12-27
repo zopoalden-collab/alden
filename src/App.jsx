@@ -151,6 +151,33 @@ export default function App() {
   const hero = spotlights[spotlightIdx] || homeData?.hero;
   const years = Array.from({ length: 30 }, (_, i) => String(new Date().getFullYear() - i));
 
+  useEffect(() => {
+    window.__aldenHandleBack = () => {
+      if (playerSession) {
+        setPlayerSession(null);
+        refreshLibrary();
+        return true;
+      }
+      if (detailTarget) {
+        setDetailTarget(null);
+        return true;
+      }
+      if (searchQuery.trim()) {
+        setSearchQuery('');
+        return true;
+      }
+      if (tab !== 'home') {
+        setTab('home');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__aldenHandleBack;
+    };
+  }, [playerSession, detailTarget, searchQuery, tab, refreshLibrary]);
+
   return (
     <div className="alden-shell">
       <Navbar
