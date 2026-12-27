@@ -1,8 +1,46 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { Maximize, Minimize, RefreshCw, Subtitles, X } from 'lucide-react';
+import { Maximize, Minimize, RefreshCw, Settings, Subtitles, X } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { getNativeBridge, isTvMode } from '../lib/tvNav.js';
+
+function qualityTier(height = 0, width = 0) {
+  const isLandscape = width >= height;
+  if (height >= 2160 || (isLandscape && width >= 3800)) return 2160;
+  if (height >= 1080 || (isLandscape && width >= 1900)) return 1080;
+  if (height >= 720 || (isLandscape && width >= 1200)) return 720;
+  if (height >= 480 || (isLandscape && width >= 800)) return 480;
+  if (height >= 360 || (isLandscape && width >= 600)) return 360;
+  return height || 0;
+}
+
+function labelForTier(tier) {
+  if (tier >= 2160) return '4K';
+  if (tier >= 1080) return '1080p Full HD';
+  if (tier >= 720) return '720p HD';
+  if (tier >= 480) return '480p';
+  if (tier >= 360) return '360p';
+  return tier > 0 ? `${tier}p` : 'Auto';
+}
+
+function buildQualityOptions(levels = []) {
+  const byTier = new Map();
+  levels.forEach((lvl, index) => {
+    const tier = qualityTier(lvl?.height || 0, lvl?.width || 0);
+    if (!tier) return;
+    const bitrate = lvl?.bitrate || 0;
+    const prev = byTier.get(tier);
+    if (!prev || bitrate > prev.bitrate) {
+      byTier.set(tier, {
+        index,
+        tier,
+        bitrate,
+        label: labelForTier(tier),
+      });
+    }
+  });
+  return Array.from(byTier.values()).sort((a, b) => b.tier - a.tier);
+}
 
 export default function PlayerModal({ session, languages, onClose, onProgressSaved }) {
   const stageRef = useRef(null);
@@ -24,6 +62,9 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
   const [activeSubUrl, setActiveSubUrl] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hudText, setHudText] = useState('');
+  const [qualityLevels, setQualityLevels] = useState([]);
+  const [selectedQuality, setSelectedQuality] = useState(-1);
+  const [activeTier, setActiveTier] = useState(0);
 
   const isLive = session.mode === 'live';
 
@@ -40,6 +81,15 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
     }
   }, []);
 
+  const syncVideoQuality = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const tier = qualityTier(video.videoHeight || 0, video.videoWidth || 0);
+    if (tier > 0) {
+      setActiveTier((prev) => (prev === tier ? prev : tier));
+    }
+  }, []);
+
   const loadStream = useCallback(
     async (reqLang, nextExclude = [], fresh = false) => {
       setLoading(true);
@@ -48,6 +98,9 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
       setSources([]);
       setEmbeds([]);
       setActiveIdx(0);
+      setQualityLevels([]);
+      setSelectedQuality(-1);
+      setActiveTier(0);
       destroyHls();
 
       try {
@@ -114,9 +167,18 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
   useEffect(() => {
     const video = videoRef.current;
     const src = sources[activeIdx];
-    if (!video || !src || useEmbed) return;
+    if (!video || !src || useEmbed) {
+      setQualityLevels([]);
+      setSelectedQuality(-1);
+      setActiveTier(0);
+      return;
+    }
 
+    setQualityLevels([]);
+    setSelectedQuality(-1);
+    setActiveTier(0);
     destroyHls();
+
     const url = src.url;
     const isHls = src.type === 'hls' || /\.m3u8/i.test(url) || url.includes('/api/hls');
 
@@ -138,18 +200,40 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
       }
     };
 
+    let onMeta = null;
+    let onErr = null;
+
     if (isHls && Hls.isSupported() && src.type !== 'mp4') {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: isLive,
         backBufferLength: 90,
+        capLevelToPlayerSize: false,
+        startLevel: -1,
+        abrEwmaDefaultEstimate: 5000000,
       });
       hlsRef.current = hls;
       hls.loadSource(url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        const options = buildQualityOptions(hls.levels || []);
+        setQualityLevels(options);
+        if (options.length === 1) {
+          setActiveTier(options[0].tier);
+        } else if (hls.currentLevel >= 0 && hls.levels?.[hls.currentLevel]) {
+          const cur = hls.levels[hls.currentLevel];
+          const tier = qualityTier(cur.height || 0, cur.width || 0);
+          if (tier > 0) setActiveTier(tier);
+        }
         seekStart();
         video.play().catch(() => {});
+      });
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
+        const lvl = hls.levels?.[data.level];
+        if (lvl) {
+          const tier = qualityTier(lvl.height || 0, lvl.width || 0);
+          if (tier > 0) setActiveTier(tier);
+        }
       });
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (data.fatal) {
@@ -164,15 +248,22 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
       });
     } else {
       video.src = url;
-      video.addEventListener('loadedmetadata', seekStart, { once: true });
-      video.addEventListener('error', failOver, { once: true });
+      onMeta = () => {
+        seekStart();
+        syncVideoQuality();
+      };
+      onErr = failOver;
+      video.addEventListener('loadedmetadata', onMeta, { once: true });
+      video.addEventListener('error', onErr, { once: true });
       video.play().catch(() => {});
     }
 
     return () => {
+      if (onMeta) video.removeEventListener('loadedmetadata', onMeta);
+      if (onErr) video.removeEventListener('error', onErr);
       destroyHls();
     };
-  }, [activeIdx, destroyHls, isLive, session.startAt, sources, useEmbed]);
+  }, [activeIdx, destroyHls, isLive, session.startAt, sources, syncVideoQuality, useEmbed]);
 
   useEffect(() => {
     const bridge = getNativeBridge();
@@ -334,6 +425,20 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
       .catch(() => {});
   };
 
+  const handleQualityChange = (e) => {
+    const nextLevel = Number(e.target.value);
+    setSelectedQuality(nextLevel);
+    if (hlsRef.current) {
+      hlsRef.current.currentLevel = nextLevel;
+    }
+    if (nextLevel === -1) {
+      showHud('Calidad: Auto');
+    } else {
+      const match = qualityLevels.find((q) => q.index === nextLevel);
+      showHud(`Calidad: ${match ? match.label : 'Manual'}`);
+    }
+  };
+
   const handleNextProvider = () => {
     const nextEx = provider ? [...excluded, provider] : excluded;
     setExcluded(nextEx);
@@ -384,6 +489,7 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
             controls
             playsInline
             tabIndex={0}
+            onLoadedMetadata={syncVideoQuality}
             onTimeUpdate={handleTimeUpdate}
           >
             {activeSubUrl && (
@@ -457,6 +563,37 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
               {src.label}
             </button>
           ))}
+
+          {!useEmbed && qualityLevels.length > 1 && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Settings size={15} color="var(--ink-secondary)" />
+              <select
+                className="filter-select"
+                value={selectedQuality}
+                onChange={handleQualityChange}
+                aria-label="Seleccionar calidad de video"
+              >
+                <option value={-1}>
+                  {activeTier > 0 ? `Auto (${labelForTier(activeTier)})` : 'Auto'}
+                </option>
+                {qualityLevels.map((q) => (
+                  <option key={q.index} value={q.index}>
+                    {q.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {!useEmbed && qualityLevels.length <= 1 && activeTier > 0 && (
+            <span
+              className="chip"
+              title="Única calidad disponible en esta fuente"
+              style={{ pointerEvents: 'none' }}
+            >
+              {labelForTier(activeTier)}
+            </span>
+          )}
 
           {!isLive && (
             <button type="button" className="btn btn-ghost btn-sm" onClick={handleNextProvider}>
