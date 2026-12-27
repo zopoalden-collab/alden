@@ -8,18 +8,23 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 
 public class AldenIntroActivity extends Activity {
 
@@ -27,7 +32,10 @@ public class AldenIntroActivity extends Activity {
     private static final long MAX_TIMEOUT_MS = 10500L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final StringBuilder errorLog = new StringBuilder();
     private WebView webView;
+    private TextView debugText;
+    private int errorCount = 0;
     private boolean finished = false;
     private boolean timerStarted = false;
 
@@ -58,7 +66,6 @@ public class AldenIntroActivity extends Activity {
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.BLACK);
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
@@ -70,10 +77,17 @@ public class AldenIntroActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
 
-        webView.addJavascriptInterface(new IntroBridge(), "AldenIntro");
+        webView.addJavascriptInterface(new IntroBridge(), "App");
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage cm) {
+                if (cm != null && cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    showError("JS: " + cm.message() + " (L" + cm.lineNumber() + ")");
+                }
+                return true;
+            }
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
@@ -82,6 +96,7 @@ public class AldenIntroActivity extends Activity {
                     timerStarted = true;
                     handler.removeCallbacks(finishRunnable);
                     handler.postDelayed(finishRunnable, INTRO_DURATION_MS);
+                    scheduleDiagnosticCheck();
                 }
             }
 
@@ -101,12 +116,85 @@ public class AldenIntroActivity extends Activity {
                         FrameLayout.LayoutParams.MATCH_PARENT
                 )
         );
+
+        debugText = new TextView(this);
+        debugText.setVisibility(View.GONE);
+        debugText.setTextColor(Color.parseColor("#FFB4B4"));
+        debugText.setBackgroundColor(Color.parseColor("#CC000000"));
+        debugText.setTextSize(12f);
+        debugText.setPadding(24, 16, 24, 16);
+        FrameLayout.LayoutParams debugLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+        );
+        debugLp.setMargins(24, 24, 24, 48);
+        root.addView(debugText, debugLp);
+
         setContentView(root);
         hideSystemBars();
 
         handler.postDelayed(finishRunnable, MAX_TIMEOUT_MS);
 
-        webView.loadUrl("file:///android_asset/intro_alden.html");
+        root.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!finished && webView != null) {
+                    webView.loadUrl("file:///android_asset/intro_alden.html");
+                }
+            }
+        });
+    }
+
+    private void scheduleDiagnosticCheck() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) {
+            return;
+        }
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (finished || webView == null) {
+                    return;
+                }
+                webView.evaluateJavascript(
+                        "(function(){try{return 'n='+(typeof n!=='undefined'?n:'?')+' art='+(typeof art!=='undefined'?art.naturalWidth:'?')+' spin='+(typeof spin!=='undefined'?spin.naturalWidth:'?')+' W='+(typeof W!=='undefined'?W:'?')+' H='+(typeof H!=='undefined'?H:'?')+' t0='+(typeof t0!=='undefined'&&t0?'ok':'no');}catch(err){return 'ERR:'+err.message;}})()",
+                        new ValueCallback<String>() {
+                            @Override
+                            public void onReceiveValue(String value) {
+                                if (value != null && (
+                                        !value.contains("n=2")
+                                        || value.contains("art=0")
+                                        || value.contains("spin=0")
+                                        || value.contains("W=0")
+                                        || value.contains("H=0")
+                                        || value.contains("t0=no")
+                                        || value.contains("ERR:")
+                                )) {
+                                    showError("Estado: " + value.replace("\"", ""));
+                                }
+                            }
+                        }
+                );
+            }
+        }, 2500L);
+    }
+
+    private void showError(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (finished || debugText == null || errorCount >= 4) {
+                    return;
+                }
+                errorCount++;
+                if (errorLog.length() > 0) {
+                    errorLog.append("\n");
+                }
+                errorLog.append(msg);
+                debugText.setText(errorLog.toString());
+                debugText.setVisibility(View.VISIBLE);
+            }
+        });
     }
 
     @Override
@@ -138,12 +226,13 @@ public class AldenIntroActivity extends Activity {
         finished = true;
         handler.removeCallbacksAndMessages(null);
         if (webView != null) {
-            webView.removeJavascriptInterface("AldenIntro");
+            webView.removeJavascriptInterface("App");
             webView.stopLoading();
             webView.loadUrl("about:blank");
             webView.destroy();
             webView = null;
         }
+        debugText = null;
         super.onDestroy();
     }
 
@@ -191,7 +280,7 @@ public class AldenIntroActivity extends Activity {
 
     private final class IntroBridge {
         @JavascriptInterface
-        public void finish() {
+        public void introTerminada() {
             finishIntro();
         }
     }
