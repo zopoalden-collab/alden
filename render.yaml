@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: alden
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: TMDB_API_KEY
+        sync: false
+      - key: STREAM_SIGN_KEY
+        generateValue: true
+      - key: ALDEN_TRUST_PROXY
+        value: "1"
+      - key: ALDEN_PLUTO_ENABLED
+        value: "1"
+      - key: OPENSUBTITLES_API_KEY
+        sync: false
+      - key: OPENSUBTITLES_USER_AGENT
+        value: "Alden v1.0"

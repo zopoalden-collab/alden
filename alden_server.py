@@ -76,7 +76,8 @@ class AldenHandler(BaseHTTPRequestHandler):
     # ── Utilidades requeridas por streams.hls_local / playback_access ──
     def _client_ip(self) -> str:
         forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        if forwarded and self._direct_local():
+        trust_proxy = (os.environ.get("ALDEN_TRUST_PROXY") or "0").strip().lower() in ("1", "true", "yes", "on")
+        if forwarded and (self._direct_local() or trust_proxy):
             return forwarded
         return (self.client_address[0] if self.client_address else "127.0.0.1")
 
