@@ -214,6 +214,9 @@ class AldenHandler(BaseHTTPRequestHandler):
                         sort=query.get("sort", "popularity.desc"),
                         page=_safe_int(query.get("page"), 1, 1, 500),
                         anime=query.get("anime", "0") in ("1", "true", "yes"),
+                        original_language=query.get("original_language", "").strip(),
+                        origin_country=query.get("origin_country", "").strip(),
+                        without_genres=query.get("without_genres", "").strip(),
                     )
                 )
 
