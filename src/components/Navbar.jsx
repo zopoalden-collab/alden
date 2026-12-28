@@ -6,6 +6,7 @@ const NAV_ITEMS = [
   { id: 'movie', label: 'Películas' },
   { id: 'tv', label: 'Series' },
   { id: 'anime', label: 'Anime' },
+  { id: 'asia', label: 'Asia' },
   { id: 'live', label: 'TV en vivo' },
   { id: 'library', label: 'Mi lista' },
 ];
@@ -54,7 +55,7 @@ export default function Navbar({ activeTab, onNavigate, searchQuery, onSearchCha
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Buscar títulos..."
-            aria-label="Buscar películas, series o anime"
+            aria-label="Buscar películas, series, anime o dramas"
           />
         </div>
         <button
@@ -70,3 +71,4 @@ export default function Navbar({ activeTab, onNavigate, searchQuery, onSearchCha
     </header>
   );
 }
+
