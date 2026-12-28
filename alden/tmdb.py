@@ -66,6 +66,64 @@ def _tmdb_get(path: str, params: Optional[Dict[str, Any]] = None, ttl: int = _TT
     return data
 
 
+def _fetch_title_logo(media: str, tid: str) -> str:
+    if not tid or not str(tid).isdigit():
+        return ""
+    m = _norm_media(media)
+    try:
+        data = _tmdb_get(
+            f"/{m}/{tid}/images",
+            {"language": "null", "include_image_language": "es,en,null"},
+            ttl=_TTL_LONG,
+        )
+    except Exception:
+        return ""
+
+    logos = [x for x in (data.get("logos") or []) if str(x.get("file_path") or "").startswith("/")]
+    if not logos:
+        return ""
+
+    def _rank(item: Dict[str, Any]) -> Tuple[int, float, int]:
+        lang = item.get("iso_639_1")
+        lang_order = 0 if lang == "es" else (1 if lang == "en" else 2)
+        return (lang_order, -float(item.get("vote_average") or 0), -int(item.get("vote_count") or 0))
+
+    best_path = str(min(logos, key=_rank).get("file_path") or "")
+    if best_path.lower().endswith(".svg"):
+        return f"{_IMG}/original{best_path}"
+    return f"{_IMG}/w500{best_path}"
+
+
+def _attach_spotlight_meta(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    try:
+        movie_genres = {int(g["id"]): g["name"] for g in get_genres("movie") if g.get("id") and g.get("name")}
+    except Exception:
+        movie_genres = {}
+    try:
+        tv_genres = {int(g["id"]): g["name"] for g in get_genres("tv") if g.get("id") and g.get("name")}
+    except Exception:
+        tv_genres = {}
+
+    enriched: List[Dict[str, Any]] = []
+    for card in items:
+        copy = dict(card)
+        gmap = tv_genres if copy.get("media") == "tv" else movie_genres
+        names = [
+            gmap[int(gid)]
+            for gid in (copy.get("genre_ids") or [])
+            if str(gid).isdigit() and int(gid) in gmap
+        ]
+        copy["genres"] = names[:3]
+        poster = str(copy.get("poster_path") or "")
+        if poster.startswith(f"{_IMG}/w500/"):
+            copy["hero_poster_path"] = poster.replace(f"{_IMG}/w500/", f"{_IMG}/w780/", 1)
+        elif poster:
+            copy["hero_poster_path"] = poster
+        copy["logo_path"] = _fetch_title_logo(copy.get("media", "movie"), str(copy.get("id") or ""))
+        enriched.append(copy)
+    return enriched
+
+
 def _shape_card(raw: Dict[str, Any], media_hint: str = "") -> Optional[Dict[str, Any]]:
     tid = raw.get("id")
     if not tid:
@@ -140,12 +198,13 @@ def get_home() -> Dict[str, Any]:
 
     trending_cards = _shape_list(trending_all.get("results") or [], limit=18)
     hero_candidates = [c for c in trending_cards if c.get("backdrop_path") and c.get("overview")]
-    hero = hero_candidates[0] if hero_candidates else (trending_cards[0] if trending_cards else None)
+    spotlight = _attach_spotlight_meta(hero_candidates[:5]) if hero_candidates else _attach_spotlight_meta(trending_cards[:1])
+    hero = spotlight[0] if spotlight else None
 
     return {
         "tmdb_configured": True,
         "hero": hero,
-        "spotlight": hero_candidates[:5],
+        "spotlight": spotlight,
         "rows": [
             {"id": "trending", "title": "Tendencias de la semana", "items": trending_cards},
             {"id": "movies", "title": "Películas populares", "items": _shape_list(movies_pop.get("results") or [], "movie", 18)},
@@ -343,3 +402,4 @@ def get_season_episodes(tmdb_id: str, season: int) -> Dict[str, Any]:
         "name": data.get("name") or f"Temporada {sn}",
         "episodes": episodes,
     }
+
