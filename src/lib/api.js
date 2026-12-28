@@ -25,7 +25,17 @@ export const api = {
   health: () => request('/api/health'),
   home: () => request('/api/home'),
   genres: (media = 'movie') => request(`/api/genres?media=${encodeURIComponent(media)}`),
-  discover: ({ media = 'movie', genre = '', year = '', sort = 'popularity.desc', page = 1, anime = false }) => {
+  discover: ({
+    media = 'movie',
+    genre = '',
+    year = '',
+    sort = 'popularity.desc',
+    page = 1,
+    anime = false,
+    originalLanguage = '',
+    originCountry = '',
+    withoutGenres = '',
+  }) => {
     const qs = new URLSearchParams({
       media,
       genre,
@@ -34,6 +44,9 @@ export const api = {
       page: String(page),
       anime: anime ? '1' : '0',
     });
+    if (originalLanguage) qs.set('original_language', originalLanguage);
+    if (originCountry) qs.set('origin_country', originCountry);
+    if (withoutGenres) qs.set('without_genres', withoutGenres);
     return request(`/api/discover?${qs.toString()}`);
   },
   search: (q, page = 1) =>
