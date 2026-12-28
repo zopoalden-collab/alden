@@ -11,6 +11,7 @@ import SettingsView from './components/SettingsView.jsx';
 
 export default function App() {
   const [tab, setTab] = useState('home');
+  const [asiaTab, setAsiaTab] = useState('kdrama');
   const [health, setHealth] = useState(null);
   const [languages, setLanguages] = useState([]);
   const [defaultLang, setDefaultLang] = useState(
@@ -92,19 +93,27 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Carga de géneros y discover para Películas, Series y Anime
+  // Carga de géneros y discover para Películas, Series, Anime y Asia (K-Drama / C-Drama)
   useEffect(() => {
-    if (!['movie', 'tv', 'anime'].includes(tab)) return;
+    if (!['movie', 'tv', 'anime', 'asia'].includes(tab)) return;
     const isAnime = tab === 'anime';
-    const media = isAnime ? 'tv' : tab;
+    const isAsia = tab === 'asia';
+    const media = isAnime || isAsia ? 'tv' : tab;
+    const isKdrama = isAsia && asiaTab === 'kdrama';
+    const isCdrama = isAsia && asiaTab === 'cdrama';
+
     if (!isAnime) {
       api
         .genres(media)
-        .then((res) => setGenres(res.genres || []))
+        .then((res) => {
+          const list = res.genres || [];
+          setGenres(isAsia ? list.filter((g) => String(g.id) !== '16') : list);
+        })
         .catch(() => setGenres([]));
     } else {
       setGenres([]);
     }
+
     setLoadingDiscover(true);
     api
       .discover({
@@ -114,11 +123,14 @@ export default function App() {
         sort: sortBy,
         page,
         anime: isAnime,
+        originalLanguage: isKdrama ? 'ko' : '',
+        originCountry: isCdrama ? 'CN|TW|HK' : '',
+        withoutGenres: isAsia ? '16' : '',
       })
       .then((res) => setDiscoverData(res))
       .catch(() => setDiscoverData({ results: [], total_pages: 1, page: 1 }))
       .finally(() => setLoadingDiscover(false));
-  }, [tab, selectedGenre, selectedYear, sortBy, page]);
+  }, [tab, asiaTab, selectedGenre, selectedYear, sortBy, page]);
 
   const handleNavigate = (nextTab) => {
     setSearchQuery('');
@@ -366,14 +378,26 @@ export default function App() {
               </div>
             </>
           )
-        ) : ['movie', 'tv', 'anime'].includes(tab) ? (
+        ) : ['movie', 'tv', 'anime', 'asia'].includes(tab) ? (
           <div className="page-pad">
             <div className="page-header">
               <div>
                 <h1 className="page-title">
-                  {tab === 'movie' ? 'Películas' : tab === 'tv' ? 'Series' : 'Anime'}
+                  {tab === 'movie'
+                    ? 'Películas'
+                    : tab === 'tv'
+                      ? 'Series'
+                      : tab === 'anime'
+                        ? 'Anime'
+                        : 'Asia'}
                 </h1>
-                <p className="page-subtitle">Explora por género, año u orden de popularidad.</p>
+                <p className="page-subtitle">
+                  {tab === 'asia'
+                    ? asiaTab === 'kdrama'
+                      ? 'K-Drama · Series coreanas por género, año y popularidad.'
+                      : 'C-Drama · Series chinas, taiwanesas y de Hong Kong por género, año y popularidad.'
+                    : 'Explora por género, año u orden de popularidad.'}
+                </p>
               </div>
               <div style={{ display: 'flex', gap: 10 }}>
                 <select
@@ -407,6 +431,37 @@ export default function App() {
                 </select>
               </div>
             </div>
+
+            {tab === 'asia' && (
+              <div className="filters-bar" role="tablist" aria-label="Categorías de Asia">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={asiaTab === 'kdrama'}
+                  className={`chip ${asiaTab === 'kdrama' ? 'active' : ''}`}
+                  onClick={() => {
+                    setAsiaTab('kdrama');
+                    setSelectedGenre('');
+                    setPage(1);
+                  }}
+                >
+                  K-Drama
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={asiaTab === 'cdrama'}
+                  className={`chip ${asiaTab === 'cdrama' ? 'active' : ''}`}
+                  onClick={() => {
+                    setAsiaTab('cdrama');
+                    setSelectedGenre('');
+                    setPage(1);
+                  }}
+                >
+                  C-Drama
+                </button>
+              </div>
+            )}
 
             {genres.length > 0 && (
               <div className="filters-bar">
@@ -444,6 +499,8 @@ export default function App() {
               <div className="empty-state">
                 Configura <code>TMDB_API_KEY</code> en <code>.env</code> para explorar el catálogo.
               </div>
+            ) : discoverData.results?.length === 0 ? (
+              <div className="empty-state">No se encontraron títulos con estos filtros.</div>
             ) : (
               <>
                 <div className="poster-grid">
