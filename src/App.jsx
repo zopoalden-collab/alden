@@ -20,6 +20,7 @@ export default function App() {
 
   const [homeData, setHomeData] = useState(null);
   const [spotlightIdx, setSpotlightIdx] = useState(0);
+  const [failedLogos, setFailedLogos] = useState({});
   const [loadingHome, setLoadingHome] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -161,6 +162,9 @@ export default function App() {
   };
 
   const hero = spotlights[spotlightIdx] || homeData?.hero;
+  const heroLogo = hero?.logo_path && !failedLogos[hero.logo_path] ? hero.logo_path : '';
+  const heroMobileBg = hero?.hero_poster_path || hero?.poster_path || hero?.backdrop_path || '';
+  const heroDesktopBg = hero?.backdrop_path || hero?.hero_poster_path || hero?.poster_path || '';
   const years = Array.from({ length: 30 }, (_, i) => String(new Date().getFullYear() - i));
 
   useEffect(() => {
@@ -270,24 +274,45 @@ export default function App() {
                   <div
                     className="hero-backdrop"
                     style={{
-                      backgroundImage: hero.backdrop_path ? `url(${hero.backdrop_path})` : 'none',
+                      '--hero-bg-desktop': heroDesktopBg ? `url(${heroDesktopBg})` : 'none',
+                      '--hero-bg-mobile': heroMobileBg ? `url(${heroMobileBg})` : 'none',
                     }}
                   />
                   <div className="hero-scrim" />
                   <div className="hero-content">
-                    <div className="hero-meta">
-                      <span className="hero-kind">
-                        {hero.media === 'tv' ? 'Serie destacada' : 'Película destacada'}
-                      </span>
-                      {hero.year && <span>{hero.year}</span>}
-                      {hero.vote_average > 0 && <span>★ {hero.vote_average.toFixed(1)}</span>}
+                    <div className="hero-kicker">
+                      <img src="/alden-mark.svg" alt="" className="hero-kicker-mark" />
+                      <span>{hero.media === 'tv' ? 'Serie' : 'Película'}</span>
                     </div>
-                    <h1 className="hero-title">{hero.title}</h1>
-                    <p className="hero-overview">{hero.overview}</p>
+
+                    {heroLogo ? (
+                      <img
+                        className="hero-logo"
+                        src={heroLogo}
+                        alt={hero.title}
+                        onError={() =>
+                          setFailedLogos((prev) => ({ ...prev, [heroLogo]: true }))
+                        }
+                      />
+                    ) : (
+                      <h1 className="hero-title">{hero.title}</h1>
+                    )}
+
+                    {hero.genres?.length > 0 ? (
+                      <div className="hero-genres">{hero.genres.join(' • ')}</div>
+                    ) : (
+                      <div className="hero-meta">
+                        {hero.year && <span>{hero.year}</span>}
+                        {hero.vote_average > 0 && <span>★ {hero.vote_average.toFixed(1)}</span>}
+                      </div>
+                    )}
+
+                    {hero.overview && <p className="hero-overview">{hero.overview}</p>}
+
                     <div className="hero-buttons">
                       <button
                         type="button"
-                        className="btn btn-primary"
+                        className="btn btn-hero-play"
                         onClick={() =>
                           setPlayerSession({
                             media: hero.media,
@@ -307,11 +332,11 @@ export default function App() {
                       </button>
                       <button
                         type="button"
-                        className="btn btn-secondary"
+                        className="btn btn-hero-secondary"
                         onClick={() => setDetailTarget(hero)}
                       >
                         <Info size={17} />
-                        Ver detalles
+                        Detalles
                       </button>
                     </div>
                   </div>
@@ -345,6 +370,7 @@ export default function App() {
                           <PosterCard
                             key={`hist-${item.media}-${item.tmdb_id}-${item.season}-${item.episode}`}
                             item={item}
+                            compact
                             progressPct={pct}
                             subtitle={
                               item.media === 'tv' && item.season
@@ -365,10 +391,12 @@ export default function App() {
                       <h2 className="row-title">{row.title}</h2>
                     </div>
                     <div className="row-scroll">
-                      {(row.items || []).map((item) => (
+                      {(row.items || []).map((item, idx) => (
                         <PosterCard
                           key={`${row.id}-${item.media}-${item.id}`}
                           item={item}
+                          compact
+                          rank={row.id === 'trending' ? idx + 1 : 0}
                           onOpen={(t) => setDetailTarget(t)}
                         />
                       ))}
