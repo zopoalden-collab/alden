@@ -1,15 +1,26 @@
 import React from 'react';
 import { Play, Star } from 'lucide-react';
 
-export default function PosterCard({ item, onOpen, progressPct = 0, subtitle }) {
+export default function PosterCard({
+  item,
+  onOpen,
+  progressPct = 0,
+  subtitle,
+  compact = false,
+  rank = 0,
+}) {
   const poster = item.poster_path;
   const rating = Number(item.vote_average || 0);
-  const label = subtitle || [item.year, item.media === 'tv' ? 'Serie' : 'Película'].filter(Boolean).join(' · ');
+  const isTop10 = rank >= 1 && rank <= 10;
+  const label =
+    subtitle || [item.year, item.media === 'tv' ? 'Serie' : 'Película'].filter(Boolean).join(' · ');
+  const showName = !compact || progressPct > 0 || Boolean(subtitle);
+  const showSub = !compact ? Boolean(label) : Boolean(subtitle);
 
   return (
     <button
       type="button"
-      className="poster-card"
+      className={compact ? 'poster-card is-compact' : 'poster-card'}
       onClick={() => onOpen(item)}
       aria-label={`Abrir ${item.title}`}
     >
@@ -19,7 +30,13 @@ export default function PosterCard({ item, onOpen, progressPct = 0, subtitle }) 
         ) : (
           <div className="poster-fallback">{item.title}</div>
         )}
-        {rating > 0 && (
+        {isTop10 && (
+          <span className="poster-top-badge" aria-label={`Top ${rank} en tendencias`}>
+            <span className="poster-top-kicker">TOP</span>
+            <span className="poster-top-num">10</span>
+          </span>
+        )}
+        {!compact && !isTop10 && rating > 0 && (
           <span className="poster-rating">
             <Star size={11} fill="currentColor" />
             {rating.toFixed(1)}
@@ -36,8 +53,8 @@ export default function PosterCard({ item, onOpen, progressPct = 0, subtitle }) 
           </div>
         )}
       </div>
-      <div className="poster-name">{item.title}</div>
-      {label && <div className="poster-sub">{label}</div>}
+      {showName && <div className="poster-name">{item.title}</div>}
+      {showSub && <div className="poster-sub">{subtitle || label}</div>}
     </button>
   );
 }
