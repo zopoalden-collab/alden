@@ -124,6 +124,42 @@ def _attach_spotlight_meta(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return enriched
 
 
+def _extract_certification(data: Dict[str, Any], media: str) -> str:
+    if media == "movie":
+        rel_groups = (data.get("release_dates") or {}).get("results") or []
+        by_cc = {str(g.get("iso_3166_1") or "").upper(): g.get("release_dates") or [] for g in rel_groups}
+        for cc in ("MX", "US", "ES", *by_cc.keys()):
+            for entry in by_cc.get(cc, []):
+                cert = str(entry.get("certification") or "").strip()
+                if cert:
+                    return cert
+        return ""
+
+    rating_groups = (data.get("content_ratings") or {}).get("results") or []
+    by_cc = {str(g.get("iso_3166_1") or "").upper(): str(g.get("rating") or "").strip() for g in rating_groups}
+    for cc in ("MX", "US", "ES", *by_cc.keys()):
+        cert = by_cc.get(cc, "")
+        if cert:
+            return cert
+    return ""
+
+
+def _extract_director(data: Dict[str, Any], media: str) -> str:
+    crew = (data.get("credits") or {}).get("crew") or []
+    if media == "movie":
+        names = [str(p.get("name") or "").strip() for p in crew if p.get("job") == "Director" and p.get("name")]
+        return ", ".join(list(dict.fromkeys(names))[:2])
+
+    creators = [str(p.get("name") or "").strip() for p in (data.get("created_by") or []) if p.get("name")]
+    if not creators:
+        creators = [
+            str(p.get("name") or "").strip()
+            for p in crew
+            if p.get("job") in ("Executive Producer", "Series Director") and p.get("name")
+        ]
+    return ", ".join(list(dict.fromkeys(creators))[:2])
+
+
 def _shape_card(raw: Dict[str, Any], media_hint: str = "") -> Optional[Dict[str, Any]]:
     tid = raw.get("id")
     if not tid:
@@ -363,6 +399,8 @@ def get_title_details(media: str, tmdb_id: str) -> Dict[str, Any]:
         **base,
         "tagline": data.get("tagline") or "",
         "runtime": int(runtime),
+        "certification": _extract_certification(data, m),
+        "director": _extract_director(data, m),
         "status": data.get("status") or "",
         "genres": genres,
         "is_anime": is_anime,
@@ -402,4 +440,3 @@ def get_season_episodes(tmdb_id: str, season: int) -> Dict[str, Any]:
         "name": data.get("name") or f"Temporada {sn}",
         "episodes": episodes,
     }
-
