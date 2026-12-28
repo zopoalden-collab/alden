@@ -1,6 +1,7 @@
 """Cliente ligero para la API de TMDB con caché en memoria."""
 from __future__ import annotations
 
+import re
 import threading
 import time
 import urllib.parse
@@ -173,6 +174,9 @@ def discover(
     sort: str = "popularity.desc",
     page: int = 1,
     anime: bool = False,
+    original_language: str = "",
+    origin_country: str = "",
+    without_genres: str = "",
 ) -> Dict[str, Any]:
     if not get_tmdb_key():
         return {"tmdb_configured": False, "notice": _DEMO_NOTICE, "results": [], "page": 1, "total_pages": 1}
@@ -191,8 +195,19 @@ def discover(
     if anime:
         params["with_genres"] = "16"
         params["with_original_language"] = "ja"
-    elif genre and genre.replace(",", "").isdigit():
-        params["with_genres"] = genre
+    else:
+        genre_clean = (genre or "").strip()
+        if genre_clean and re.fullmatch(r"\d+([|,]\d+)*", genre_clean):
+            params["with_genres"] = genre_clean
+        lang_clean = (original_language or "").strip().lower()
+        if lang_clean and re.fullmatch(r"[a-z]{2}([|,][a-z]{2})*", lang_clean):
+            params["with_original_language"] = lang_clean
+        country_clean = (origin_country or "").strip().upper()
+        if country_clean and re.fullmatch(r"[A-Z]{2}([|,][A-Z]{2})*", country_clean):
+            params["with_origin_country"] = country_clean
+        without_clean = (without_genres or "").strip()
+        if without_clean and re.fullmatch(r"\d+([|,]\d+)*", without_clean):
+            params["without_genres"] = without_clean
     if year and year.isdigit() and len(year) == 4:
         params["primary_release_year" if m == "movie" else "first_air_date_year"] = year
 
