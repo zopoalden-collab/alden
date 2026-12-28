@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Search, Settings } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Search, Settings, X } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Inicio' },
@@ -13,6 +13,8 @@ const NAV_ITEMS = [
 
 export default function Navbar({ activeTab, onNavigate, searchQuery, onSearchChange }) {
   const [scrolled, setScrolled] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const inputRef = useRef(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -21,12 +23,32 @@ export default function Navbar({ activeTab, onNavigate, searchQuery, onSearchCha
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  useEffect(() => {
+    if (searchOpen) {
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 40);
+    }
+  }, [searchOpen]);
+
+  const showSearchPanel = searchOpen || Boolean(searchQuery);
+
+  const handleCloseSearch = () => {
+    setSearchOpen(false);
+    onSearchChange('');
+  };
+
+  const handleSelectTab = (id) => {
+    setSearchOpen(false);
+    onNavigate(id);
+  };
+
   return (
     <header className={`alden-nav ${scrolled ? 'scrolled' : ''}`}>
       <button
         type="button"
         className="nav-brand"
-        onClick={() => onNavigate('home')}
+        onClick={() => handleSelectTab('home')}
         aria-label="Ir al inicio de Alden"
       >
         <img src="/alden-mark.svg" alt="Alden" />
@@ -39,7 +61,7 @@ export default function Navbar({ activeTab, onNavigate, searchQuery, onSearchCha
             key={item.id}
             type="button"
             className={`nav-link ${activeTab === item.id ? 'active' : ''}`}
-            onClick={() => onNavigate(item.id)}
+            onClick={() => handleSelectTab(item.id)}
           >
             {item.label}
           </button>
@@ -47,28 +69,55 @@ export default function Navbar({ activeTab, onNavigate, searchQuery, onSearchCha
       </nav>
 
       <div className="nav-actions">
-        <div className="nav-search">
-          <Search size={15} className="nav-search-icon" />
-          <input
-            id="alden-search-input"
-            type="search"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Buscar títulos..."
-            aria-label="Buscar películas, series, anime o dramas"
-          />
-        </div>
+        <button
+          type="button"
+          className="nav-search-toggle"
+          onClick={() => setSearchOpen(true)}
+          aria-label="Abrir buscador"
+          title="Buscar títulos"
+        >
+          <Search size={17} />
+        </button>
         <button
           type="button"
           className={`nav-icon-btn ${activeTab === 'settings' ? 'active' : ''}`}
-          onClick={() => onNavigate('settings')}
+          onClick={() => handleSelectTab('settings')}
           aria-label="Ajustes y motor de streams"
           title="Ajustes y proveedores"
         >
           <Settings size={17} />
         </button>
       </div>
+
+      {showSearchPanel && (
+        <div className="nav-search-panel" role="search">
+          <div className="nav-search-field">
+            <Search size={16} className="nav-search-icon" />
+            <input
+              ref={inputRef}
+              id="alden-search-input"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  handleCloseSearch();
+                }
+              }}
+              placeholder="Buscar películas, series, anime o dramas..."
+              aria-label="Buscar películas, series, anime o dramas"
+            />
+          </div>
+          <button
+            type="button"
+            className="nav-search-close"
+            onClick={handleCloseSearch}
+            aria-label="Cerrar búsqueda"
+          >
+            <X size={17} />
+          </button>
+        </div>
+      )}
     </header>
   );
 }
-
