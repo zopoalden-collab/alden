@@ -826,17 +826,27 @@ def get_clips(page: int = 1, media: str = "") -> Dict[str, Any]:
         p = 1
 
     m_filter = (media or "").strip().lower()
+    params: Dict[str, Any] = {"page": p}
     if m_filter in ("movie", "pelicula", "peliculas"):
         path, hint = "/trending/movie/week", "movie"
         m_filter = "movie"
     elif m_filter in ("tv", "serie", "series"):
         path, hint = "/trending/tv/week", "tv"
         m_filter = "tv"
+    elif m_filter in ("cdrama", "miniserie", "miniseries"):
+        path, hint = "/discover/tv", "tv"
+        m_filter = "cdrama"
+        params = {
+            "page": p,
+            "with_origin_country": "CN|TW|HK",
+            "without_genres": "16",
+            "sort_by": "popularity.desc",
+        }
     else:
         path, hint = "/trending/all/week", ""
         m_filter = ""
 
-    payload = _safe_tmdb_get(path, {"page": p}, ttl=_TTL_SHORT)
+    payload = _safe_tmdb_get(path, params, ttl=_TTL_SHORT)
     total_pages = min(20, max(1, int(payload.get("total_pages") or 1)))
     candidates = _shape_list(payload.get("results") or [], media_hint=hint, limit=18)
 
@@ -1072,3 +1082,4 @@ def get_season_episodes(tmdb_id: str, season: int) -> Dict[str, Any]:
         "name": data.get("name") or f"Temporada {sn}",
         "episodes": episodes,
     }
+
