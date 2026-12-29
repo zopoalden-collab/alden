@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 
+from alden import catalogs
 from alden.config import get_tmdb_key
 
 _BASE = "https://api.themoviedb.org/3"
@@ -487,8 +488,11 @@ def get_home() -> Dict[str, Any]:
             "tmdb_configured": False,
             "notice": _DEMO_NOTICE,
             "hero": None,
-            "rows": [],
+            "rows": catalogs.fetch_home_rows(),
         }
+
+    ext_pool = ThreadPoolExecutor(max_workers=1)
+    ext_future = ext_pool.submit(catalogs.fetch_home_rows)
 
     # Definición de consultas base en paralelo para un inicio rápido y variado
     specs: List[Tuple[str, str, Dict[str, Any], str]] = [
@@ -684,6 +688,15 @@ def get_home() -> Dict[str, Any]:
                 "items": ordered,
             }
         )
+
+    try:
+        ext_rows = ext_future.result(timeout=10) or []
+    except Exception:
+        ext_rows = []
+    finally:
+        ext_pool.shutdown(wait=False, cancel_futures=True)
+
+    rows.extend(ext_rows)
 
     return {
         "tmdb_configured": True,
@@ -941,38 +954,193 @@ def discover(
         params["primary_release_year" if m == "movie" else "first_air_date_year"] = year
 
     data = _tmdb_get(f"/discover/{m}", params)
+    results = _shape_list(data.get("results") or [], media_hint=m, limit=20)
+    if anime and int(page or 1) <= 5:
+        ext_anime = catalogs.discover_anime_extras(page=int(page or 1), year=year, sort=sort_by)
+        results = catalogs.dedupe_append(results, ext_anime, limit=40)
     return {
         "tmdb_configured": True,
         "media": m,
         "page": data.get("page", 1),
         "total_pages": min(500, int(data.get("total_pages") or 1)),
-        "total_results": int(data.get("total_results") or 0),
-        "results": _shape_list(data.get("results") or [], media_hint=m, limit=20),
+        "total_results": max(int(data.get("total_results") or 0), len(results)),
+        "results": results,
     }
 
 
 def search(query: str, page: int = 1) -> Dict[str, Any]:
     q = (query or "").strip()
+    p = max(1, min(20, int(page or 1)))
     if not q:
         return {"tmdb_configured": bool(get_tmdb_key()), "query": "", "results": [], "page": 1, "total_pages": 1}
-    if not get_tmdb_key():
-        return {"tmdb_configured": False, "notice": _DEMO_NOTICE, "query": q, "results": [], "page": 1, "total_pages": 1}
 
-    data = _tmdb_get("/search/multi", {"query": q, "page": max(1, min(20, int(page or 1))), "include_adult": "false"})
-    results = _shape_list(data.get("results") or [], limit=24)
+    if not get_tmdb_key():
+        ext_only = catalogs.search_external(q, page=p)
+        return {
+            "tmdb_configured": False,
+            "notice": _DEMO_NOTICE,
+            "query": q,
+            "page": p,
+            "total_pages": 1,
+            "total_results": len(ext_only),
+            "results": ext_only,
+        }
+
+    ext_pool = ThreadPoolExecutor(max_workers=1)
+    ext_future = ext_pool.submit(catalogs.search_external, q, p)
+    try:
+        data = _tmdb_get("/search/multi", {"query": q, "page": p, "include_adult": "false"})
+        tmdb_results = _shape_list(data.get("results") or [], limit=24)
+        try:
+            ext_results = ext_future.result(timeout=7) or []
+        except Exception:
+            ext_results = []
+    finally:
+        ext_pool.shutdown(wait=False, cancel_futures=True)
+
+    merged = catalogs.dedupe_append(tmdb_results, ext_results, limit=48)
     return {
         "tmdb_configured": True,
         "query": q,
-        "page": data.get("page", 1),
+        "page": data.get("page", p),
         "total_pages": min(20, int(data.get("total_pages") or 1)),
-        "total_results": int(data.get("total_results") or len(results)),
-        "results": results,
+        "total_results": max(int(data.get("total_results") or len(merged)), len(merged)),
+        "results": merged,
     }
+
+
+def _match_tmdb_id(media: str, ext_detail: Dict[str, Any]) -> str:
+    """Encuentra el ID numérico de TMDB para un título externo (IMDb ID o título+año)."""
+    if not get_tmdb_key():
+        return ""
+    m = _norm_media(media)
+    imdb_id = str(ext_detail.get("imdb_id") or "").strip()
+    cache_key = f"extmatch:{m}:{imdb_id or ext_detail.get('id') or ext_detail.get('title')}"
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        hit = _CACHE.get(cache_key)
+        if hit and hit[0] > now:
+            return str(hit[1] or "")
+
+    found_id = ""
+    if imdb_id and re.fullmatch(r"tt\d{5,10}", imdb_id, re.IGNORECASE):
+        find_data = _safe_tmdb_get(f"/find/{imdb_id}", {"external_source": "imdb_id"}, ttl=_TTL_LONG)
+        bucket = find_data.get("tv_results" if m == "tv" else "movie_results") or []
+        if not bucket:
+            alt_bucket = find_data.get("movie_results" if m == "tv" else "tv_results") or []
+            bucket = alt_bucket
+        if bucket and bucket[0].get("id"):
+            found_id = str(bucket[0]["id"])
+
+    if not found_id:
+        year = str(ext_detail.get("year") or "").strip()
+        is_anime = bool(ext_detail.get("is_anime"))
+        titles: List[str] = []
+        for t in (ext_detail.get("title"), ext_detail.get("original_title")):
+            ts = str(t or "").strip()
+            if ts and ts not in titles:
+                titles.append(ts)
+
+        def _score_candidate(cand: Dict[str, Any], target_title: str) -> Tuple[int, float]:
+            score = 0
+            c_titles = [
+                cand.get("title") or "",
+                cand.get("name") or "",
+                cand.get("original_title") or "",
+                cand.get("original_name") or "",
+            ]
+            tn = catalogs._norm_title_only(target_title)
+            if tn and any(catalogs._norm_title_only(ct) == tn for ct in c_titles if ct):
+                score += 10
+            elif tn and any(tn in catalogs._norm_title_only(ct) or catalogs._norm_title_only(ct) in tn for ct in c_titles if ct):
+                score += 4
+            c_date = str(cand.get("release_date") or cand.get("first_air_date") or "")
+            if year and c_date.startswith(year):
+                score += 5
+            elif year and c_date[:4].isdigit() and abs(int(c_date[:4]) - int(year)) <= 1:
+                score += 2
+            if is_anime:
+                if 16 in (cand.get("genre_ids") or []):
+                    score += 4
+                if cand.get("original_language") == "ja":
+                    score += 3
+            return (score, float(cand.get("popularity") or 0))
+
+        best_score = (0, 0.0)
+        for q_title in titles:
+            search_data = _safe_tmdb_get(f"/search/{m}", {"query": q_title, "include_adult": "false"}, ttl=_TTL_LONG)
+            for cand in (search_data.get("results") or [])[:8]:
+                sc = _score_candidate(cand, q_title)
+                if sc[0] >= 10 and sc > best_score and cand.get("id"):
+                    best_score = sc
+                    found_id = str(cand["id"])
+            if found_id:
+                break
+
+    with _CACHE_LOCK:
+        _CACHE[cache_key] = (now + _TTL_LONG, found_id)
+    return found_id
+
+
+def resolve_tmdb_id_for_external(media: str, ext_id: str) -> Tuple[str, str]:
+    """Devuelve `(tmdb_id, imdb_id)` para reproducir títulos de AniList/Kitsu/TVmaze/OMDb."""
+    tid = str(ext_id or "").strip()
+    if tid.isdigit():
+        return tid, ""
+    if not catalogs.is_external_id(tid):
+        return "", ""
+    prefix, _ = catalogs.split_external_id(tid)
+    if prefix == "ia":
+        return "", ""
+    ext = catalogs.get_external_detail(tid)
+    if not ext:
+        return "", ""
+    matched = _match_tmdb_id(media, ext)
+    return matched, str(ext.get("imdb_id") or "")
+
+
+def get_external_streams(media: str, ext_id: str) -> List[Dict[str, Any]]:
+    """Devuelve fuentes directas MP4 para catálogos reproducibles sin motor externo (Internet Archive)."""
+    prefix, raw = catalogs.split_external_id(ext_id)
+    if prefix == "ia":
+        return catalogs.ia_get_streams(raw)
+    return []
+
+
+def _merge_external_into_tmdb(tmdb_detail: Dict[str, Any], ext_detail: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(tmdb_detail)
+    for field in ("overview", "poster_path", "backdrop_path", "trailer_key", "certification", "director", "imdb_id"):
+        if not out.get(field) and ext_detail.get(field):
+            out[field] = ext_detail[field]
+    if not out.get("vote_average") and ext_detail.get("vote_average"):
+        out["vote_average"] = ext_detail["vote_average"]
+    if not out.get("runtime") and ext_detail.get("runtime"):
+        out["runtime"] = ext_detail["runtime"]
+    out["external_source"] = ext_detail.get("source") or ""
+    out["external_id"] = ext_detail.get("id") or ""
+    return out
 
 
 def get_title_details(media: str, tmdb_id: str) -> Dict[str, Any]:
     m = _norm_media(media)
     tid = str(tmdb_id or "").strip()
+
+    if catalogs.is_external_id(tid):
+        prefix, _ = catalogs.split_external_id(tid)
+        ext = catalogs.get_external_detail(tid)
+        if not ext:
+            raise ValueError("title_not_found")
+        if prefix == "ia":
+            return ext
+        matched_tmdb = _match_tmdb_id(m, ext)
+        if matched_tmdb and matched_tmdb.isdigit():
+            try:
+                tmdb_detail = get_title_details(ext.get("media") or m, matched_tmdb)
+                return _merge_external_into_tmdb(tmdb_detail, ext)
+            except Exception:
+                return ext
+        return ext
+
     if not tid.isdigit():
         raise ValueError("invalid_tmdb_id")
     if not get_tmdb_key():
@@ -1027,7 +1195,7 @@ def get_title_details(media: str, tmdb_id: str) -> Dict[str, Any]:
     genres = [g.get("name") for g in (data.get("genres") or []) if g.get("name")]
     is_anime = any(g.get("id") == 16 for g in (data.get("genres") or [])) and (data.get("original_language") == "ja")
 
-    return {
+    detail = {
         **base,
         "tagline": data.get("tagline") or "",
         "runtime": int(runtime),
@@ -1044,13 +1212,22 @@ def get_title_details(media: str, tmdb_id: str) -> Dict[str, Any]:
         "number_of_episodes": int(data.get("number_of_episodes") or 0),
         "recommendations": recs,
     }
+    if m == "tv":
+        detail = catalogs.enrich_tv_with_tvmaze(detail)
+    detail = catalogs.enrich_detail_with_omdb(detail)
+    return detail
 
 
 def get_season_episodes(tmdb_id: str, season: int) -> Dict[str, Any]:
     tid = str(tmdb_id or "").strip()
+    sn = max(1, int(season or 1))
+    if catalogs.is_external_id(tid):
+        prefix, raw = catalogs.split_external_id(tid)
+        if prefix == "tz":
+            return catalogs.tvmaze_get_season_episodes(raw, sn)
+        return {"tmdb_id": tid, "season_number": sn, "name": f"Temporada {sn}", "episodes": []}
     if not tid.isdigit():
         raise ValueError("invalid_tmdb_id")
-    sn = max(1, int(season or 1))
     data = _tmdb_get(f"/tv/{tid}/season/{sn}", ttl=_TTL_LONG)
     episodes = []
     for ep in data.get("episodes") or []:
