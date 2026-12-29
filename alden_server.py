@@ -17,7 +17,6 @@ import re
 import sys
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -112,7 +111,7 @@ class AldenHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         path = getattr(self, "path", "")
         if path.startswith("/api/hls?"):
-            return  # Evitar inundar la consola con segmentos HLS.
+            return
         sys.stderr.write(f"[alden] {self.address_string()} - {fmt % args}\n")
 
     # ── Helpers de respuesta HTTP ──────────────────────────────────────
@@ -406,6 +405,8 @@ class AldenHandler(BaseHTTPRequestHandler):
 
     def _handle_stream(self, query: Dict[str, str]) -> None:
         tid = (query.get("id") or query.get("tmdb_id") or "").strip()
+        if not tid:
+            return self._send_json({"ok": False, "error": "invalid_tmdb_id"}, status=400)
         media = "tv" if (query.get("media") or "").lower() in ("tv", "serie", "series", "anime") else "movie"
         lang = (query.get("lang") or "es-MX").strip()
         season = _safe_int(query.get("season"), 1, 1, 200)
