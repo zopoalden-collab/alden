@@ -241,7 +241,7 @@ class AldenHandler(BaseHTTPRequestHandler):
                 media, tid = m_title.groups()
                 detail = tmdb.get_title_details(media, tid)
                 detail["in_watchlist"] = library.is_in_watchlist(media, tid)
-                detail["liked"] = library.is_liked(media, tid)
+                detail["liked"] = library.is_liked(media, tid) if hasattr(library, "is_liked") else False
                 detail["progress"] = library.get_progress(media, tid)
                 return self._send_json(detail)
 
@@ -276,7 +276,8 @@ class AldenHandler(BaseHTTPRequestHandler):
                 return self._send_json(library.library_snapshot())
 
             if path == "/api/library/likes":
-                return self._send_json({"likes": library.list_likes()})
+                likes = library.list_likes() if hasattr(library, "list_likes") else []
+                return self._send_json({"likes": likes})
 
             if path.startswith("/api/"):
                 return self._send_json({"ok": False, "error": "not_found"}, status=404)
@@ -334,7 +335,9 @@ class AldenHandler(BaseHTTPRequestHandler):
                 return self._send_json(library.toggle_watchlist(body))
 
             if path == "/api/library/likes":
-                return self._send_json(library.toggle_like(body))
+                if hasattr(library, "toggle_like"):
+                    return self._send_json(library.toggle_like(body))
+                return self._send_json({"ok": False, "error": "likes_not_supported"}, status=501)
 
             if path == "/api/library/progress":
                 return self._send_json(library.save_progress(body))
