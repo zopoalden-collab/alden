@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Bookmark,
+  Camera,
   ChevronRight,
   Clock,
   Heart,
@@ -8,8 +9,19 @@ import {
   Settings,
   Trash2,
   Tv,
+  X,
 } from 'lucide-react';
 import PosterCard from './PosterCard.jsx';
+
+const AVATAR_STORAGE_KEY = 'alden_profile_avatar_v1';
+
+function readStoredAvatar() {
+  try {
+    return localStorage.getItem(AVATAR_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
 
 function formatTime(seconds) {
   const total = Math.max(0, Math.floor(Number(seconds || 0)));
@@ -32,6 +44,8 @@ export default function LibraryView({
   const likes = library?.likes || [];
   const watchlist = library?.watchlist || [];
 
+  const fileInputRef = useRef(null);
+  const [avatarUrl, setAvatarUrl] = useState(readStoredAvatar);
   const [expanded, setExpanded] = useState({
     history: false,
     likes: false,
@@ -42,13 +56,123 @@ export default function LibraryView({
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const handleAvatarChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    if (file.size > 4 * 1024 * 1024) {
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      setAvatarUrl(dataUrl);
+      try {
+        localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl);
+      } catch {
+        /* localStorage lleno o bloqueado */
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleResetAvatar = (e) => {
+    e.stopPropagation();
+    setAvatarUrl('');
+    try {
+      localStorage.removeItem(AVATAR_STORAGE_KEY);
+    } catch {
+      /* noop */
+    }
+  };
+
   return (
     <div className="page-pad profile-page">
       <header className="profile-header">
         <div className="profile-identity">
-          <div className="profile-avatar" aria-hidden="true">
-            <img src="/alden-mark.svg" alt="" />
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            <button
+              type="button"
+              className="profile-avatar"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Cambiar foto de perfil"
+              title="Cambiar foto de perfil"
+              style={{
+                padding: 0,
+                border: '1px solid rgba(255,255,255,0.14)',
+                cursor: 'pointer',
+                overflow: 'hidden',
+                position: 'relative',
+              }}
+            >
+              <img
+                src={avatarUrl || '/alden-mark.svg'}
+                alt="Foto de perfil"
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: avatarUrl ? 'cover' : 'contain',
+                }}
+              />
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  right: 2,
+                  bottom: 2,
+                  width: 20,
+                  height: 20,
+                  borderRadius: '999px',
+                  background: 'rgba(12,12,16,0.85)',
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#fff',
+                }}
+              >
+                <Camera size={11} />
+              </span>
+            </button>
+
+            {avatarUrl && (
+              <button
+                type="button"
+                onClick={handleResetAvatar}
+                aria-label="Quitar foto de perfil"
+                title="Volver al logo de Alden"
+                style={{
+                  position: 'absolute',
+                  top: -4,
+                  right: -4,
+                  width: 18,
+                  height: 18,
+                  borderRadius: '999px',
+                  background: '#1c1c24',
+                  border: '1px solid rgba(255,255,255,0.22)',
+                  color: '#fff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              >
+                <X size={10} />
+              </button>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleAvatarChange}
+              style={{ display: 'none' }}
+            />
           </div>
+
           <div className="profile-info">
             <h1 className="profile-name">Mi Alden</h1>
             <p className="profile-stats">
@@ -274,4 +398,3 @@ export default function LibraryView({
     </div>
   );
 }
-
