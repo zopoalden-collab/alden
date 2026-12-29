@@ -89,156 +89,141 @@ export default function LibraryView({
   };
 
   return (
-    <div className="page-pad profile-page">
-      <header className="profile-header">
-        <div className="profile-identity">
-          <div style={{ position: 'relative', flexShrink: 0 }}>
-            <button
-              type="button"
-              className="profile-avatar"
-              onClick={() => fileInputRef.current?.click()}
-              aria-label="Cambiar foto de perfil"
-              title="Cambiar foto de perfil"
-              style={{
-                padding: 0,
-                border: '1px solid rgba(255,255,255,0.14)',
-                cursor: 'pointer',
-                overflow: 'hidden',
-                position: 'relative',
-              }}
-            >
-              <img
-                src={avatarUrl || '/alden-mark.svg'}
-                alt="Foto de perfil"
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  objectFit: avatarUrl ? 'cover' : 'contain',
-                }}
-              />
-              <span
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  right: 2,
-                  bottom: 2,
-                  width: 20,
-                  height: 20,
-                  borderRadius: '999px',
-                  background: 'rgba(12,12,16,0.85)',
-                  border: '1px solid rgba(255,255,255,0.2)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#fff',
-                }}
-              >
-                <Camera size={11} />
-              </span>
-            </button>
-
-            {avatarUrl && (
-              <button
-                type="button"
-                onClick={handleResetAvatar}
-                aria-label="Quitar foto de perfil"
-                title="Volver al logo de Alden"
-                style={{
-                  position: 'absolute',
-                  top: -4,
-                  right: -4,
-                  width: 18,
-                  height: 18,
-                  borderRadius: '999px',
-                  background: '#1c1c24',
-                  border: '1px solid rgba(255,255,255,0.22)',
-                  color: '#fff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  padding: 0,
-                }}
-              >
-                <X size={10} />
-              </button>
-            )}
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleAvatarChange}
-              style={{ display: 'none' }}
-            />
-          </div>
-
-          <div className="profile-info">
-            <h1 className="profile-name">Mi Alden</h1>
-            <p className="profile-stats">
-              {history.length} viendo · {likes.length} me gusta · {watchlist.length} en mi lista
-            </p>
-          </div>
+    <div className="page-pad profile-v2-page">
+      {/* Barra superior con logo Mi Alden + botones TV y Ajustes en cápsulas */}
+      <div className="profile-v2-topbar">
+        <div className="profile-v2-brand">
+          <img src="/alden-mark.svg" alt="" className="profile-v2-brand-mark" />
+          <span>Mi Alden</span>
         </div>
 
-        <div className="profile-actions">
-          {onNavigate && (
-            <>
-              <button
-                type="button"
-                className="profile-icon-btn"
-                onClick={() => onNavigate('live')}
-                aria-label="Ir a TV en vivo"
-                title="TV en vivo"
-              >
-                <Tv size={19} />
-              </button>
-              <button
-                type="button"
-                className="profile-icon-btn"
-                onClick={() => onNavigate('settings')}
-                aria-label="Abrir ajustes"
-                title="Ajustes y motor de streams"
-              >
-                <Settings size={19} />
-              </button>
-            </>
+        {onNavigate && (
+          <div className="profile-v2-top-actions">
+            <button
+              type="button"
+              className="profile-v2-circle-btn"
+              onClick={() => onNavigate('live')}
+              aria-label="Ir a TV en vivo"
+              title="TV en vivo"
+            >
+              <Tv size={19} />
+            </button>
+            <button
+              type="button"
+              className="profile-v2-circle-btn"
+              onClick={() => onNavigate('settings')}
+              aria-label="Abrir ajustes"
+              title="Ajustes y motor de streams"
+            >
+              <Settings size={19} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Tarjeta principal de perfil */}
+      <header className="profile-v2-card">
+        <div className="profile-v2-avatar-wrap">
+          <button
+            type="button"
+            className="profile-v2-avatar-btn"
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Cambiar foto de perfil"
+            title="Cambiar foto de perfil"
+          >
+            <img
+              src={avatarUrl || '/alden-mark.svg'}
+              alt="Foto de perfil"
+              className={avatarUrl ? 'is-photo' : 'is-logo'}
+            />
+            <span className="profile-v2-camera-badge" aria-hidden="true">
+              <Camera size={12} />
+            </span>
+          </button>
+
+          {avatarUrl && (
+            <button
+              type="button"
+              className="profile-v2-avatar-reset"
+              onClick={handleResetAvatar}
+              aria-label="Quitar foto de perfil"
+              title="Volver al logo de Alden"
+            >
+              <X size={11} />
+            </button>
           )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleAvatarChange}
+            style={{ display: 'none' }}
+          />
+        </div>
+
+        <div className="profile-v2-info">
+          <h1 className="profile-v2-name">Mi Alden</h1>
+          <button
+            type="button"
+            className="profile-v2-change-link"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Cambiar foto de perfil
+          </button>
         </div>
       </header>
 
-      <section className="profile-section">
-        <div className="profile-section-head">
-          <h2 className="profile-section-title">
-            <Clock size={18} aria-hidden="true" />
-            <span>Continuar viendo</span>
-            {history.length > 0 && <span className="profile-count">{history.length}</span>}
-          </h2>
+      {/* 3 tarjetas de contadores */}
+      <div className="profile-v2-stats-grid">
+        <div className="profile-v2-stat-card">
+          <Clock size={18} className="profile-v2-stat-icon" />
+          <div className="profile-v2-stat-num">{history.length}</div>
+          <div className="profile-v2-stat-label">Viendo</div>
+        </div>
+        <div className="profile-v2-stat-card">
+          <Heart size={18} className="profile-v2-stat-icon" />
+          <div className="profile-v2-stat-num">{likes.length}</div>
+          <div className="profile-v2-stat-label">Me gusta</div>
+        </div>
+        <div className="profile-v2-stat-card">
+          <Bookmark size={18} className="profile-v2-stat-icon" />
+          <div className="profile-v2-stat-num">{watchlist.length}</div>
+          <div className="profile-v2-stat-label">En mi lista</div>
+        </div>
+      </div>
 
-          <div className="profile-section-actions">
+      {/* Continuar viendo */}
+      <section className="profile-v2-section">
+        <div className="profile-v2-section-head">
+          <h2 className="profile-v2-section-title">Continuar viendo</h2>
+
+          <div className="profile-v2-section-actions">
             {history.length > 2 && (
               <button
                 type="button"
-                className="profile-more-btn"
+                className="profile-v2-link-btn"
                 onClick={() => toggleExpand('history')}
               >
                 <span>{expanded.history ? 'Ver menos' : 'Ver todo'}</span>
                 <ChevronRight
-                  size={16}
-                  className={expanded.history ? 'is-rotated' : ''}
-                  aria-hidden="true"
+                  size={15}
+                  style={{
+                    transform: expanded.history ? 'rotate(90deg)' : 'none',
+                    transition: 'transform 0.2s ease',
+                  }}
                 />
               </button>
             )}
             {history.length > 0 && onClearHistory && (
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="profile-v2-clear-btn"
                 onClick={onClearHistory}
-                title="Limpiar historial"
+                title="Borrar historial"
               >
                 <Trash2 size={14} />
-                <span className="hide-xs">Limpiar</span>
+                <span>Borrar historial</span>
               </button>
             )}
           </div>
@@ -249,57 +234,48 @@ export default function LibraryView({
             Aún no has empezado ningún título. Lo que vayas viendo aparecerá aquí para retomarlo donde te quedaste.
           </div>
         ) : (
-          <div className={expanded.history ? 'profile-history-grid' : 'profile-history-row'}>
+          <div className={expanded.history ? 'profile-v2-history-grid' : 'profile-v2-history-row'}>
             {history.map((item) => {
               const pct =
                 item.duration > 0
                   ? Math.min(100, Math.max(0, Math.round((item.position / item.duration) * 100)))
                   : 0;
               const thumb = item.backdrop_path || item.poster_path || '';
-              const isPosterFallback = !item.backdrop_path && Boolean(item.poster_path);
-              const badgeText =
-                item.position > 0 ? formatTime(item.position) : pct > 0 ? `${pct}%` : 'Ver';
-              const metaParts = [];
-              if (item.media === 'tv' && item.season) {
-                metaParts.push(`T${item.season}:E${item.episode || 1}`);
-              }
-              if (pct > 0) metaParts.push(`${pct}% visto`);
-              const sub = metaParts.join(' · ') || 'Continuar viendo';
+              const timeLabel = item.position > 0 ? formatTime(item.position) : '';
+              const sub =
+                item.media === 'tv' && item.season
+                  ? `T${item.season}:E${item.episode || 1}${timeLabel ? ` · ${timeLabel}` : ''}`
+                  : timeLabel
+                    ? `Te quedaste en ${timeLabel}`
+                    : pct > 0
+                      ? `${pct}% visto`
+                      : 'Continuar viendo';
 
               return (
                 <button
                   key={`${item.media}-${item.tmdb_id || item.id}-${item.season || 0}-${item.episode || 0}`}
                   type="button"
-                  className="profile-history-card"
+                  className="profile-v2-history-card"
                   onClick={() => onOpenTitle?.(item)}
                 >
-                  <div className="profile-history-thumb">
+                  <div className="profile-v2-history-thumb">
                     {thumb ? (
-                      <img
-                        src={thumb}
-                        alt={item.title || ''}
-                        loading="lazy"
-                        className={isPosterFallback ? 'is-poster-fallback' : ''}
-                      />
+                      <img src={thumb} alt={item.title || ''} loading="lazy" />
                     ) : (
                       <div className="profile-history-fallback">{item.title || 'Sin portada'}</div>
                     )}
-
-                    <span className="profile-history-pill">
-                      <Play size={11} fill="currentColor" style={{ marginLeft: 1 }} />
-                      <span>{badgeText}</span>
+                    <div className="profile-v2-history-scrim" />
+                    <span className="profile-v2-play-circle" aria-hidden="true">
+                      <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
                     </span>
-
-                    {pct > 0 && (
-                      <div className="poster-progress">
-                        <span style={{ width: `${Math.max(4, pct)}%` }} />
-                      </div>
-                    )}
+                    <div className="profile-v2-progress-track">
+                      <span style={{ width: `${Math.max(pct, 6)}%` }} />
+                    </div>
                   </div>
 
-                  <div className="profile-history-meta">
-                    <div className="profile-history-title">{item.title}</div>
-                    <div className="profile-history-sub">{sub}</div>
+                  <div className="profile-v2-history-meta">
+                    <div className="profile-v2-history-title">{item.title}</div>
+                    <div className="profile-v2-history-sub">{sub}</div>
                   </div>
                 </button>
               );
@@ -308,25 +284,28 @@ export default function LibraryView({
         )}
       </section>
 
-      <section className="profile-section">
-        <div className="profile-section-head">
-          <h2 className="profile-section-title">
+      {/* Me gusta */}
+      <section className="profile-v2-section">
+        <div className="profile-v2-section-head">
+          <h2 className="profile-v2-section-title">
             <Heart size={18} aria-hidden="true" />
             <span>Me gusta</span>
-            {likes.length > 0 && <span className="profile-count">{likes.length}</span>}
+            {likes.length > 0 && <span className="profile-v2-count-pill">{likes.length}</span>}
           </h2>
 
           {likes.length > 3 && (
             <button
               type="button"
-              className="profile-more-btn"
+              className="profile-v2-link-btn"
               onClick={() => toggleExpand('likes')}
             >
               <span>{expanded.likes ? 'Ver menos' : 'Ver todo'}</span>
               <ChevronRight
-                size={16}
-                className={expanded.likes ? 'is-rotated' : ''}
-                aria-hidden="true"
+                size={15}
+                style={{
+                  transform: expanded.likes ? 'rotate(90deg)' : 'none',
+                  transition: 'transform 0.2s ease',
+                }}
               />
             </button>
           )}
@@ -352,25 +331,28 @@ export default function LibraryView({
         )}
       </section>
 
-      <section className="profile-section">
-        <div className="profile-section-head">
-          <h2 className="profile-section-title">
+      {/* Mi lista */}
+      <section className="profile-v2-section" style={{ marginBottom: 40 }}>
+        <div className="profile-v2-section-head">
+          <h2 className="profile-v2-section-title">
             <Bookmark size={18} aria-hidden="true" />
             <span>Mi lista</span>
-            {watchlist.length > 0 && <span className="profile-count">{watchlist.length}</span>}
+            {watchlist.length > 0 && <span className="profile-v2-count-pill">{watchlist.length}</span>}
           </h2>
 
           {watchlist.length > 3 && (
             <button
               type="button"
-              className="profile-more-btn"
+              className="profile-v2-link-btn"
               onClick={() => toggleExpand('watchlist')}
             >
               <span>{expanded.watchlist ? 'Ver menos' : 'Ver todo'}</span>
               <ChevronRight
-                size={16}
-                className={expanded.watchlist ? 'is-rotated' : ''}
-                aria-hidden="true"
+                size={15}
+                style={{
+                  transform: expanded.watchlist ? 'rotate(90deg)' : 'none',
+                  transition: 'transform 0.2s ease',
+                }}
               />
             </button>
           )}
