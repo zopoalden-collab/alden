@@ -236,16 +236,17 @@ class AldenHandler(BaseHTTPRequestHandler):
             if path == "/api/search":
                 return self._send_json(tmdb.search(query.get("q", ""), page=_safe_int(query.get("page"), 1, 1, 20)))
 
-            m_title = re.fullmatch(r"/api/title/(movie|tv)/([0-9]+)", path)
+            m_title = re.fullmatch(r"/api/title/(movie|tv)/([A-Za-z0-9._-]+)", path)
             if m_title:
                 media, tid = m_title.groups()
                 detail = tmdb.get_title_details(media, tid)
-                detail["in_watchlist"] = library.is_in_watchlist(media, tid)
-                detail["liked"] = library.is_liked(media, tid) if hasattr(library, "is_liked") else False
-                detail["progress"] = library.get_progress(media, tid)
+                lib_id = str(detail.get("tmdb_id") or detail.get("id") or tid)
+                detail["in_watchlist"] = library.is_in_watchlist(media, lib_id)
+                detail["liked"] = library.is_liked(media, lib_id) if hasattr(library, "is_liked") else False
+                detail["progress"] = library.get_progress(media, lib_id)
                 return self._send_json(detail)
 
-            m_season = re.fullmatch(r"/api/tv/([0-9]+)/season/([0-9]+)", path)
+            m_season = re.fullmatch(r"/api/tv/([A-Za-z0-9._-]+)/season/([0-9]+)", path)
             if m_season:
                 tid, sn = m_season.groups()
                 return self._send_json(tmdb.get_season_episodes(tid, int(sn)))
@@ -405,13 +406,55 @@ class AldenHandler(BaseHTTPRequestHandler):
 
     def _handle_stream(self, query: Dict[str, str]) -> None:
         tid = (query.get("id") or query.get("tmdb_id") or "").strip()
-        if not tid.isdigit():
-            return self._send_json({"ok": False, "error": "invalid_tmdb_id"}, status=400)
         media = "tv" if (query.get("media") or "").lower() in ("tv", "serie", "series", "anime") else "movie"
         lang = (query.get("lang") or "es-MX").strip()
         season = _safe_int(query.get("season"), 1, 1, 200)
         episode = _safe_int(query.get("episode"), 1, 1, 2000)
         imdb_id = (query.get("imdb_id") or "").strip() or None
+
+        if tid.startswith("ia_"):
+            ia_sources = tmdb.get_external_streams(media, tid)
+            return self._send_json(
+                {
+                    "ok": bool(ia_sources),
+                    "provider": "internet_archive",
+                    "lang": "en-US",
+                    "requested_lang": lang,
+                    "stream_type": "mp4" if ia_sources else None,
+                    "sources": ia_sources,
+                    "embeds": [],
+                    "lang_fallback": False,
+                    "sibling_es": False,
+                    "tried": ["internet_archive"],
+                    "cached": False,
+                    "error": None if ia_sources else "no_mp4_found",
+                    "message": None if ia_sources else "Este título de Internet Archive no tiene archivo MP4 reproducible directo.",
+                }
+            )
+
+        if not tid.isdigit():
+            resolved_tid, resolved_imdb = tmdb.resolve_tmdb_id_for_external(media, tid)
+            if resolved_tid and resolved_tid.isdigit():
+                tid = resolved_tid
+                if not imdb_id and resolved_imdb:
+                    imdb_id = resolved_imdb
+            else:
+                return self._send_json(
+                    {
+                        "ok": False,
+                        "provider": None,
+                        "lang": lang,
+                        "requested_lang": lang,
+                        "stream_type": None,
+                        "sources": [],
+                        "embeds": [],
+                        "tried": [],
+                        "cached": False,
+                        "error": "external_no_stream_match",
+                        "message": "No se encontró coincidencia en TMDB para reproducir este título externo.",
+                    }
+                )
+
         skip_cache = query.get("fresh", "0") in ("1", "true")
         exclude_raw = (query.get("exclude") or "").strip()
         exclude = [x.strip() for x in exclude_raw.split(",") if x.strip()] if exclude_raw else None
