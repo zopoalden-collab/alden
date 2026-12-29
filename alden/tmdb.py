@@ -1,11 +1,13 @@
 """Cliente ligero para la API de TMDB con caché en memoria."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
 import re
 import threading
 import time
 import urllib.parse
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 
@@ -64,6 +66,27 @@ def _tmdb_get(path: str, params: Optional[Dict[str, Any]] = None, ttl: int = _TT
                 _CACHE.pop(k, None)
         _CACHE[cache_key] = (now + ttl, data)
     return data
+
+
+def _safe_tmdb_get(path: str, params: Optional[Dict[str, Any]] = None, ttl: int = _TTL_SHORT) -> Dict[str, Any]:
+    try:
+        return _tmdb_get(path, params=params, ttl=ttl)
+    except Exception:
+        return {}
+
+
+def _compute_badge(date_str: str) -> str:
+    s = (date_str or "").strip()
+    if len(s) != 10:
+        return ""
+    try:
+        rel = datetime.strptime(s, "%Y-%m-%d").date()
+    except ValueError:
+        return ""
+    days = (date.today() - rel).days
+    if 0 <= days <= 75:
+        return "Recién agregada"
+    return ""
 
 
 def _fetch_title_logo(media: str, tid: str) -> str:
@@ -206,6 +229,30 @@ def _shape_list(items: List[Dict[str, Any]], media_hint: str = "", limit: int = 
     return out
 
 
+def _prioritize_unique(
+    cards: List[Dict[str, Any]],
+    used_front: Set[Tuple[str, str]],
+    top10_keys: Set[Tuple[str, str]],
+    limit: int = 18,
+    track_count: int = 5,
+) -> List[Dict[str, Any]]:
+    fresh: List[Dict[str, Any]] = []
+    repeated: List[Dict[str, Any]] = []
+    for card in cards:
+        item = dict(card)
+        key = (item["media"], item["id"])
+        item["in_top10"] = key in top10_keys
+        item["badge"] = _compute_badge(item.get("release_date") or "")
+        if key in used_front:
+            repeated.append(item)
+        else:
+            fresh.append(item)
+    ordered = (fresh + repeated)[:limit]
+    for c in ordered[:track_count]:
+        used_front.add((c["media"], c["id"]))
+    return ordered
+
+
 def get_home() -> Dict[str, Any]:
     if not get_tmdb_key():
         return {
@@ -215,41 +262,112 @@ def get_home() -> Dict[str, Any]:
             "rows": [],
         }
 
-    trending_all = _tmdb_get("/trending/all/week")
-    movies_pop = _tmdb_get("/movie/popular", {"page": 1})
-    tv_pop = _tmdb_get("/tv/popular", {"page": 1})
-    movies_top = _tmdb_get("/movie/top_rated", {"page": 1})
-    anime_tv = _tmdb_get(
-        "/discover/tv",
-        {"with_genres": "16", "with_original_language": "ja", "sort_by": "popularity.desc", "page": 1},
-    )
-    action_movies = _tmdb_get(
-        "/discover/movie",
-        {"with_genres": "28", "sort_by": "popularity.desc", "page": 1},
-    )
-    scifi_movies = _tmdb_get(
-        "/discover/movie",
-        {"with_genres": "878", "sort_by": "popularity.desc", "page": 1},
-    )
+    # Definición de consultas en paralelo para un inicio rápido y variado
+    specs: List[Tuple[str, str, Dict[str, Any], str]] = [
+        ("trending_day", "/trending/all/day", {}, ""),
+        ("trending_week", "/trending/all/week", {}, ""),
+        ("now_playing", "/movie/now_playing", {"page": 1, "region": "MX"}, "movie"),
+        ("movies_pop", "/movie/popular", {"page": 1}, "movie"),
+        ("tv_pop", "/tv/popular", {"page": 1}, "tv"),
+        ("latam_tv", "/discover/tv", {"with_origin_country": "MX|CO|AR|CL|PE|VE", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+        ("thriller", "/discover/movie", {"with_genres": "53", "sort_by": "popularity.desc", "page": 1}, "movie"),
+        ("romcom", "/discover/movie", {"with_genres": "35,10749", "sort_by": "popularity.desc", "page": 1}, "movie"),
+        ("action", "/discover/movie", {"with_genres": "28", "sort_by": "popularity.desc", "page": 1}, "movie"),
+        ("spanish_tv", "/discover/tv", {"with_origin_country": "ES", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+        ("crime_tv", "/discover/tv", {"with_genres": "80", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+        ("anime_tv", "/discover/tv", {"with_genres": "16", "with_original_language": "ja", "sort_by": "popularity.desc", "page": 1}, "tv"),
+        ("drama_tv", "/discover/tv", {"with_genres": "18", "without_genres": "16", "with_original_language": "en|es", "sort_by": "popularity.desc", "page": 1}, "tv"),
+        ("scifi", "/discover/movie", {"with_genres": "878", "sort_by": "popularity.desc", "page": 1}, "movie"),
+        ("kdrama", "/discover/tv", {"with_original_language": "ko", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+        ("cdrama", "/discover/tv", {"with_origin_country": "CN|TW|HK", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+        ("movies_top", "/movie/top_rated", {"page": 1}, "movie"),
+    ]
 
-    trending_cards = _shape_list(trending_all.get("results") or [], limit=18)
-    hero_candidates = [c for c in trending_cards if c.get("backdrop_path") and c.get("overview")]
-    spotlight = _attach_spotlight_meta(hero_candidates[:5]) if hero_candidates else _attach_spotlight_meta(trending_cards[:1])
+    results_map: Dict[str, List[Dict[str, Any]]] = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        future_map = {
+            pool.submit(_safe_tmdb_get, path, params): (key, hint)
+            for key, path, params, hint in specs
+        }
+        for future, (key, hint) in future_map.items():
+            payload = future.result() or {}
+            results_map[key] = _shape_list(payload.get("results") or [], media_hint=hint, limit=20)
+
+    trending_day = results_map.get("trending_day") or []
+    trending_week = results_map.get("trending_week") or []
+
+    # Top 10 hoy (números grandes 1..10)
+    top10_source = trending_day if len(trending_day) >= 6 else trending_week
+    top10_cards: List[Dict[str, Any]] = []
+    top10_keys: Set[Tuple[str, str]] = set()
+    for card in top10_source[:10]:
+        copy = dict(card)
+        copy["in_top10"] = True
+        copy["badge"] = _compute_badge(copy.get("release_date") or "")
+        top10_cards.append(copy)
+        top10_keys.add((copy["media"], copy["id"]))
+
+    hero_source = trending_week or trending_day
+    hero_candidates = [c for c in hero_source if c.get("backdrop_path") and c.get("overview")]
+    spotlight = _attach_spotlight_meta(hero_candidates[:5]) if hero_candidates else _attach_spotlight_meta(hero_source[:1])
     hero = spotlight[0] if spotlight else None
+
+    # Evitar que los mismos títulos salgan primero en cada fila consecutiva
+    used_front: Set[Tuple[str, str]] = {(c["media"], c["id"]) for c in top10_cards[:6]}
+
+    row_defs: List[Tuple[str, str, str, Optional[Dict[str, str]], List[Dict[str, Any]], int]] = [
+        ("new_popular", "Nuevo y popular", "standard", None, results_map.get("now_playing") or trending_week, 18),
+        ("movies", "Películas populares", "standard", {"tab": "movie"}, results_map.get("movies_pop") or [], 18),
+        ("latam_tv", "Series latinoamericanas", "standard", None, results_map.get("latam_tv") or [], 18),
+        ("thriller", "Películas de suspense", "standard", {"tab": "movie", "genre": "53"}, results_map.get("thriller") or [], 18),
+        ("romcom", "Comedia romántica", "standard", {"tab": "movie", "genre": "10749"}, results_map.get("romcom") or [], 18),
+        ("action", "Películas de acción", "standard", {"tab": "movie", "genre": "28"}, results_map.get("action") or [], 18),
+        ("spanish_tv", "Series españolas", "standard", None, results_map.get("spanish_tv") or [], 18),
+        ("anime", "Anime", "standard", {"tab": "anime"}, results_map.get("anime_tv") or [], 18),
+        ("crime_tv", "Crímenes y misterio", "standard", {"tab": "tv", "genre": "80"}, results_map.get("crime_tv") or [], 18),
+        ("drama_tv", "Series dramáticas", "standard", {"tab": "tv", "genre": "18"}, results_map.get("drama_tv") or [], 18),
+        ("scifi", "Ciencia ficción", "standard", {"tab": "movie", "genre": "878"}, results_map.get("scifi") or [], 18),
+        ("kdrama", "K-Dramas", "standard", {"tab": "asia", "asiaTab": "kdrama"}, results_map.get("kdrama") or [], 18),
+        ("cdrama", "C-Dramas", "standard", {"tab": "asia", "asiaTab": "cdrama"}, results_map.get("cdrama") or [], 18),
+        ("series", "Series destacadas", "standard", {"tab": "tv"}, results_map.get("tv_pop") or [], 18),
+        ("top", "Aclamadas por la crítica", "standard", {"tab": "movie", "sort": "vote_average.desc"}, results_map.get("movies_top") or [], 18),
+    ]
+
+    rows: List[Dict[str, Any]] = []
+    if top10_cards:
+        rows.append(
+            {
+                "id": "top10",
+                "title": "Top 10 hoy",
+                "style": "top10",
+                "show_titles": False,
+                "link": None,
+                "items": top10_cards,
+            }
+        )
+
+    for row_id, title, style, link, raw_cards, limit in row_defs:
+        if not raw_cards:
+            continue
+        ordered = _prioritize_unique(raw_cards, used_front, top10_keys, limit=limit, track_count=5)
+        if not ordered:
+            continue
+        rows.append(
+            {
+                "id": row_id,
+                "title": title,
+                "style": style,
+                "show_titles": True,
+                "link": link,
+                "items": ordered,
+            }
+        )
 
     return {
         "tmdb_configured": True,
         "hero": hero,
         "spotlight": spotlight,
-        "rows": [
-            {"id": "trending", "title": "Tendencias de la semana", "items": trending_cards},
-            {"id": "movies", "title": "Películas populares", "items": _shape_list(movies_pop.get("results") or [], "movie", 18)},
-            {"id": "series", "title": "Series destacadas", "items": _shape_list(tv_pop.get("results") or [], "tv", 18)},
-            {"id": "anime", "title": "Anime en tendencia", "items": _shape_list(anime_tv.get("results") or [], "tv", 18)},
-            {"id": "action", "title": "Acción y adrenalina", "items": _shape_list(action_movies.get("results") or [], "movie", 18)},
-            {"id": "scifi", "title": "Ciencia ficción", "items": _shape_list(scifi_movies.get("results") or [], "movie", 18)},
-            {"id": "top", "title": "Aclamadas por la crítica", "items": _shape_list(movies_top.get("results") or [], "movie", 18)},
-        ],
+        "rows": rows,
     }
 
 
