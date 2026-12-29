@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  Heart,
   Play,
   Plus,
   Send,
@@ -30,6 +31,7 @@ export default function DetailModal({
   onPlay,
   onSelectTitle,
   onWatchlistChange,
+  onLikesChange,
 }) {
   const playBtnRef = useRef(null);
   const tabsRef = useRef(null);
@@ -145,20 +147,38 @@ export default function DetailModal({
     };
   }, [detail, season]);
 
+  const buildLibraryPayload = () => ({
+    media: detail.media,
+    tmdb_id: detail.id,
+    title: detail.title,
+    poster_path: detail.poster_path,
+    backdrop_path: detail.backdrop_path,
+    year: detail.year,
+    vote_average: detail.vote_average,
+  });
+
   const handleToggleWatchlist = async () => {
     if (!detail) return;
     try {
-      const res = await api.toggleWatchlist({
-        media: detail.media,
-        tmdb_id: detail.id,
-        title: detail.title,
-        poster_path: detail.poster_path,
-        backdrop_path: detail.backdrop_path,
-        year: detail.year,
-        vote_average: detail.vote_average,
-      });
-      setDetail((prev) => (prev ? { ...prev, in_watchlist: res.saved } : prev));
+      const res = await api.toggleWatchlist(buildLibraryPayload());
+      setDetail((prev) => (prev ? { ...prev, in_watchlist: Boolean(res?.saved) } : prev));
       onWatchlistChange?.();
+    } catch {
+      /* noop */
+    }
+  };
+
+  const handleToggleLike = async () => {
+    if (!detail || typeof api.toggleLike !== 'function') return;
+    try {
+      const res = await api.toggleLike(buildLibraryPayload());
+      const liked = Boolean(res?.saved ?? res?.liked);
+      setDetail((prev) => (prev ? { ...prev, in_likes: liked } : prev));
+      if (onLikesChange) {
+        onLikesChange();
+      } else {
+        onWatchlistChange?.();
+      }
     } catch {
       /* noop */
     }
@@ -423,10 +443,21 @@ export default function DetailModal({
                 <button
                   type="button"
                   className={`detail-action-btn ${detail.in_watchlist ? 'active' : ''}`}
+                  aria-pressed={Boolean(detail.in_watchlist)}
                   onClick={handleToggleWatchlist}
                 >
                   {detail.in_watchlist ? <Check size={22} /> : <Plus size={22} />}
                   <span>Mi lista</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`detail-action-btn is-like ${detail.in_likes ? 'active' : ''}`}
+                  aria-pressed={Boolean(detail.in_likes)}
+                  onClick={handleToggleLike}
+                >
+                  <Heart size={22} fill={detail.in_likes ? 'currentColor' : 'none'} />
+                  <span>Me gusta</span>
                 </button>
 
                 {detail.trailer_key && (
