@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Info, Play, Sparkles } from 'lucide-react';
 import { api } from './lib/api.js';
 import Navbar from './components/Navbar.jsx';
@@ -8,6 +8,105 @@ import PlayerModal from './components/PlayerModal.jsx';
 import LiveTVView from './components/LiveTVView.jsx';
 import LibraryView from './components/LibraryView.jsx';
 import SettingsView from './components/SettingsView.jsx';
+
+function CatalogRow({ row, onOpen, onOpenLink }) {
+  const scrollerRef = useRef(null);
+  const [canPrev, setCanPrev] = useState(false);
+  const [canNext, setCanNext] = useState(false);
+
+  const isTop10 = row.style === 'top10';
+  const showTitles = Boolean(row.show_titles);
+  const items = row.items || [];
+
+  const updateArrows = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    setCanPrev(el.scrollLeft > 8);
+    setCanNext(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const raf = requestAnimationFrame(updateArrows);
+    window.addEventListener('resize', updateArrows);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateArrows);
+    };
+  }, [items.length, updateArrows]);
+
+  const scrollByPage = (dir) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollBy({
+      left: dir * Math.round(el.clientWidth * 0.78),
+      behavior: 'smooth',
+    });
+  };
+
+  return (
+    <section className={`catalog-row ${showTitles ? 'has-titles' : ''} ${isTop10 ? 'is-top10-row' : ''}`}>
+      <div className="row-head">
+        {row.link ? (
+          <button
+            type="button"
+            className="row-title-btn"
+            onClick={() => onOpenLink(row.link)}
+          >
+            <span>{row.title}</span>
+            <ChevronRight size={20} strokeWidth={2.5} aria-hidden="true" />
+          </button>
+        ) : (
+          <h2 className="row-title">{row.title}</h2>
+        )}
+      </div>
+
+      <div className="row-scroller-wrap">
+        <div
+          ref={scrollerRef}
+          className={`row-scroll ${isTop10 ? 'is-top10' : 'is-standard'}`}
+          onScroll={updateArrows}
+        >
+          {items.map((item, idx) => (
+            <PosterCard
+              key={`${row.id}-${item.media}-${item.id}`}
+              item={item}
+              compact
+              numbered={isTop10}
+              rank={isTop10 ? idx + 1 : 0}
+              showTitle={showTitles}
+              showBrandMark={!isTop10}
+              onOpen={onOpen}
+            />
+          ))}
+        </div>
+
+        {canPrev && (
+          <button
+            type="button"
+            className="row-chevron is-prev"
+            onClick={() => scrollByPage(-1)}
+            aria-label={`Anterior en ${row.title}`}
+          >
+            <ChevronLeft size={22} strokeWidth={2.4} />
+          </button>
+        )}
+
+        {canNext && (
+          <button
+            type="button"
+            className="row-chevron is-next"
+            onClick={() => scrollByPage(1)}
+            aria-label={`Ver más en ${row.title}`}
+          >
+            <ChevronRight size={22} strokeWidth={2.4} />
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
 
 export default function App() {
   const [tab, setTab] = useState('home');
@@ -139,6 +238,18 @@ export default function App() {
     setSelectedGenre('');
     setSelectedYear('');
     setSortBy('popularity.desc');
+    setPage(1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenRowLink = (link) => {
+    if (!link?.tab) return;
+    setSearchQuery('');
+    setTab(link.tab);
+    if (link.asiaTab) setAsiaTab(link.asiaTab);
+    setSelectedGenre(link.genre || '');
+    setSelectedYear('');
+    setSortBy(link.sort || 'popularity.desc');
     setPage(1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -358,11 +469,11 @@ export default function App() {
 
               <div className="rows-wrap">
                 {library.history?.length > 0 && (
-                  <section>
+                  <section className="catalog-row">
                     <div className="row-head">
                       <h2 className="row-title">Continuar viendo</h2>
                     </div>
-                    <div className="row-scroll">
+                    <div className="row-scroll is-standard">
                       {library.history.slice(0, 12).map((item) => {
                         const pct =
                           item.duration > 0 ? Math.round((item.position / item.duration) * 100) : 0;
@@ -386,22 +497,12 @@ export default function App() {
                 )}
 
                 {(homeData.rows || []).map((row) => (
-                  <section key={row.id}>
-                    <div className="row-head">
-                      <h2 className="row-title">{row.title}</h2>
-                    </div>
-                    <div className="row-scroll">
-                      {(row.items || []).map((item, idx) => (
-                        <PosterCard
-                          key={`${row.id}-${item.media}-${item.id}`}
-                          item={item}
-                          compact
-                          rank={row.id === 'trending' ? idx + 1 : 0}
-                          onOpen={(t) => setDetailTarget(t)}
-                        />
-                      ))}
-                    </div>
-                  </section>
+                  <CatalogRow
+                    key={row.id}
+                    row={row}
+                    onOpen={(t) => setDetailTarget(t)}
+                    onOpenLink={handleOpenRowLink}
+                  />
                 ))}
               </div>
             </>
@@ -629,3 +730,4 @@ export default function App() {
     </div>
   );
 }
+
