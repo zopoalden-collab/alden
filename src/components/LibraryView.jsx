@@ -59,20 +59,28 @@ export default function LibraryView({
   const handleAvatarChange = (e) => {
     const file = e.target.files?.[0];
     if (!file || !file.type.startsWith('image/')) return;
-    if (file.size > 4 * 1024 * 1024) {
-      e.target.value = '';
-      return;
-    }
     const reader = new FileReader();
     reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      setAvatarUrl(dataUrl);
-      try {
-        localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl);
-      } catch {
-        /* localStorage lleno o bloqueado */
-      }
+      const img = new Image();
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const compressed = canvas.toDataURL('image/jpeg', 0.85);
+        setAvatarUrl(compressed);
+        try {
+          localStorage.setItem(AVATAR_STORAGE_KEY, compressed);
+        } catch {
+          /* noop */
+        }
+      };
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -382,3 +390,4 @@ export default function LibraryView({
     </div>
   );
 }
+
