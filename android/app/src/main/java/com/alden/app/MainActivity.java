@@ -58,6 +58,7 @@ import java.net.URL;
  * Contenedor nativo ligero de Alden para Celulares, Tablets y Android TV.
  * - Usa UN solo WebView a la vez (primero intro roja, luego servidor) para evitar cierres por RAM en TV.
  * - Despierta Render con un ping HTTP ligero en paralelo durante la intro.
+ * - Mantiene modo inmersivo de pantalla completa en celulares y TV.
  * - Captura errores en pantalla para diagnosticar cierres en TV sin necesitar PC.
  */
 public class MainActivity extends Activity {
@@ -149,16 +150,6 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !isTvDevice) {
-                try {
-                    WindowManager.LayoutParams lp = getWindow().getAttributes();
-                    lp.layoutInDisplayCutoutMode =
-                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                    getWindow().setAttributes(lp);
-                } catch (Throwable ignored) {
-                }
-            }
-
             if (isTvDevice) {
                 try {
                     setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -166,15 +157,12 @@ public class MainActivity extends Activity {
                 }
             }
 
-            try {
-                getWindow().setBackgroundDrawable(new ColorDrawable(COLOR_BG));
-                getWindow().setStatusBarColor(COLOR_BG);
-                getWindow().setNavigationBarColor(COLOR_BG);
-            } catch (Throwable ignored) {
-            }
-
+            configureEdgeToEdge();
             buildLayout();
             applySystemBarsHidden(true);
+            if (rootLayout != null) {
+                rootLayout.post(() -> applySystemBarsHidden(true));
+            }
             updateKeepScreenOn();
 
             // Despierta Render en segundo plano sin abrir un segundo WebView
@@ -184,6 +172,41 @@ public class MainActivity extends Activity {
             startIntroWebView();
         } catch (Throwable t) {
             showFatalScreen("Error al iniciar Alden:\n\n" + Log.getStackTraceString(t), false);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureEdgeToEdge() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !isTvDevice) {
+            try {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                getWindow().setAttributes(lp);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        try {
+            getWindow().setBackgroundDrawable(new ColorDrawable(COLOR_BG));
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        } catch (Throwable ignored) {
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                getWindow().setStatusBarContrastEnforced(false);
+                getWindow().setNavigationBarContrastEnforced(false);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                getWindow().setDecorFitsSystemWindows(false);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -360,6 +383,18 @@ public class MainActivity extends Activity {
     private void buildLayout() {
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(COLOR_BG);
+
+        // Permite pantalla completa real sin franjas negras, pero sube el contenido al abrir el teclado
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !isTvDevice) {
+            rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
+                boolean imeVisible = insets.isVisible(WindowInsets.Type.ime());
+                int bottomPad = imeVisible ? insets.getInsets(WindowInsets.Type.ime()).bottom : 0;
+                if (v.getPaddingBottom() != bottomPad) {
+                    v.setPadding(0, 0, 0, bottomPad);
+                }
+                return insets;
+            });
+        }
 
         fullscreenContainer = new FrameLayout(this);
         fullscreenContainer.setBackgroundColor(Color.BLACK);
@@ -564,6 +599,9 @@ public class MainActivity extends Activity {
         try {
             webView = new WebView(this);
             webView.setBackgroundColor(COLOR_BG);
+            webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            webView.setVerticalScrollBarEnabled(false);
+            webView.setHorizontalScrollBarEnabled(false);
             webView.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
@@ -751,10 +789,7 @@ public class MainActivity extends Activity {
         errorOverlay.setVisibility(View.GONE);
         connectingContent.setVisibility(View.GONE);
         webView.setVisibility(View.VISIBLE);
-
-        if (!isTvDevice && customView == null) {
-            applySystemBarsHidden(false);
-        }
+        applySystemBarsHidden(true);
 
         if (splashOverlay.getVisibility() == View.VISIBLE && !splashFadingOut) {
             splashFadingOut = true;
@@ -767,6 +802,7 @@ public class MainActivity extends Activity {
                             splashOverlay.setAlpha(1f);
                         }
                         splashFadingOut = false;
+                        applySystemBarsHidden(true);
                         if (isTvDevice && webView != null) {
                             webView.requestFocus();
                         }
@@ -847,9 +883,7 @@ public class MainActivity extends Activity {
         splashOverlay.setVisibility(View.GONE);
         splashOverlay.setAlpha(1f);
         if (connectingContent != null) connectingContent.setVisibility(View.GONE);
-        if (!isTvDevice && customView == null) {
-            applySystemBarsHidden(false);
-        }
+        applySystemBarsHidden(true);
         if (errorDetail != null) {
             errorDetail.setText("Servidor: " + getServerUrl() + "\n(" + detail + ")");
         }
@@ -877,8 +911,8 @@ public class MainActivity extends Activity {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             } catch (Throwable ignored) {
             }
-            applySystemBarsHidden(false);
         }
+        applySystemBarsHidden(true);
         updateKeepScreenOn();
     }
 
@@ -964,13 +998,14 @@ public class MainActivity extends Activity {
                     loadServer(BuildConfig.DEFAULT_SERVER_URL);
                 })
                 .setNegativeButton("Cancelar", null)
+                .setOnDismissListener(d -> applySystemBarsHidden(true))
                 .show();
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && (isTvDevice || customView != null || !introDone)) {
+        if (hasFocus) {
             applySystemBarsHidden(true);
         }
     }
@@ -1058,9 +1093,7 @@ public class MainActivity extends Activity {
         if (webView != null) {
             webView.onResume();
         }
-        if (isTvDevice || customView != null || !introDone) {
-            applySystemBarsHidden(true);
-        }
+        applySystemBarsHidden(true);
     }
 
     @Override
@@ -1124,11 +1157,10 @@ public class MainActivity extends Activity {
                 try {
                     if (landscape) {
                         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                        applySystemBarsHidden(true);
                     } else if (customView == null) {
                         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-                        applySystemBarsHidden(false);
                     }
+                    applySystemBarsHidden(true);
                 } catch (Throwable ignored) {
                 }
             });
@@ -1145,3 +1177,4 @@ public class MainActivity extends Activity {
         }
     }
 }
+
