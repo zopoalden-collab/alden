@@ -456,45 +456,140 @@
   font-size: 0.83rem;
 }
 
-/* ── Rows y Grid ───────────────────────────────────────────── */
+/* ── Filas del inicio estilo Netflix ───────────────────────── */
 .rows-wrap {
   max-width: var(--container-max);
   margin: 0 auto;
-  padding: 4px clamp(14px, 3.5vw, 48px) 64px;
+  padding: 6px clamp(14px, 3.5vw, 48px) 68px;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 32px;
+}
+
+.catalog-row {
+  position: relative;
 }
 
 .row-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .row-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.28rem;
+  font-size: 1.38rem;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   color: #f5f5f5;
+  line-height: 1.18;
+}
+
+.row-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-display);
+  font-size: 1.38rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f5f5f5;
+  text-align: left;
+  line-height: 1.18;
+  transition: color 160ms ease;
+}
+
+.row-title-btn svg {
+  color: rgba(255, 255, 255, 0.72);
+  flex-shrink: 0;
+  margin-top: 1px;
+  transition: transform 180ms var(--ease-out), color 160ms ease;
+}
+
+.row-title-btn:hover {
+  color: #ffffff;
+}
+
+.row-title-btn:hover svg {
+  color: var(--accent-bright);
+  transform: translateX(3px);
+}
+
+.row-scroller-wrap {
+  position: relative;
 }
 
 .row-scroll {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(152px, 180px);
-  gap: 12px;
+  grid-auto-columns: minmax(176px, 206px);
+  gap: 14px;
   overflow-x: auto;
-  padding-bottom: 6px;
+  padding: 4px 2px 8px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  scroll-padding-left: 2px;
 }
 
 .row-scroll::-webkit-scrollbar {
   display: none;
+}
+
+/* Fila Top 10 con flex para mantener idéntico alto de póster del 1 al 10 */
+.row-scroll.is-top10 {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  overflow-x: auto;
+  padding: 4px 4px 10px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Botones flotantes < y > en los bordes de cada fila */
+.row-chevron {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 8;
+  width: 34px;
+  height: 76px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(22, 22, 22, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+  transition: background 160ms ease, transform 160ms ease, opacity 160ms ease;
+}
+
+.catalog-row.has-titles .row-chevron {
+  top: calc(50% - 20px);
+}
+
+.row-chevron.is-prev {
+  left: -4px;
+}
+
+.row-chevron.is-next {
+  right: -4px;
+}
+
+.row-chevron:hover {
+  background: rgba(38, 38, 38, 0.92);
+}
+
+.row-chevron:active {
+  transform: translateY(-50%) scale(0.95);
 }
 
 .poster-grid {
@@ -505,6 +600,7 @@
 
 /* ── PosterCard ────────────────────────────────────────────── */
 .poster-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -519,14 +615,50 @@
   gap: 0;
 }
 
+.poster-card.has-center-title {
+  gap: 0;
+}
+
 .poster-card:hover {
   transform: translateY(-3px);
 }
 
+/* Tarjetas numeradas Top 10 */
+.poster-card.is-numbered {
+  flex: 0 0 auto;
+  width: 214px;
+  padding-left: 42px;
+  gap: 0;
+}
+
+.poster-card.is-numbered.is-rank-10 {
+  width: 234px;
+  padding-left: 62px;
+}
+
+.poster-rank-svg {
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  width: 72px;
+  height: 100px;
+  z-index: 4;
+  pointer-events: none;
+  overflow: visible;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.92));
+}
+
+.poster-rank-svg.is-double {
+  width: 104px;
+  height: 100px;
+  left: -2px;
+}
+
 .poster-media {
   position: relative;
+  width: 100%;
   aspect-ratio: 2 / 3;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   background: #121212;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -543,6 +675,23 @@
 
 .poster-card:hover .poster-media img {
   transform: scale(1.04);
+}
+
+.poster-media img.poster-brand-mark {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  z-index: 3;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.92));
+  transform: none;
+}
+
+.poster-card:hover .poster-media img.poster-brand-mark {
+  transform: none;
 }
 
 .poster-fallback {
@@ -562,28 +711,47 @@
   position: absolute;
   top: 0;
   right: 0;
-  width: 24px;
-  padding: 3px 2px 4px;
-  border-bottom-left-radius: 4px;
+  z-index: 3;
+  width: 26px;
+  padding: 4px 2px 5px;
+  border-bottom-left-radius: 5px;
   background: var(--top-badge-bg, #e50914);
   color: #ffffff;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  line-height: 0.95;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  line-height: 0.92;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
 }
 
 .poster-top-kicker {
-  font-size: 0.45rem;
+  font-size: 0.46rem;
   font-weight: 800;
   letter-spacing: 0.04em;
 }
 
 .poster-top-num {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   font-weight: 900;
+}
+
+.poster-status-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 9px;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 3.5px 9px;
+  border-radius: 4px;
+  background: var(--top-badge-bg, #e50914);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.72);
+  pointer-events: none;
 }
 
 .poster-rating {
@@ -606,6 +774,7 @@
 .poster-hover {
   position: absolute;
   inset: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -633,6 +802,7 @@
 .poster-progress {
   position: absolute;
   inset: auto 0 0 0;
+  z-index: 3;
   height: 3.5px;
   background: rgba(255, 255, 255, 0.22);
 }
@@ -641,6 +811,22 @@
   display: block;
   height: 100%;
   background: var(--accent);
+}
+
+.poster-title-center {
+  width: 100%;
+  margin-top: 9px;
+  padding: 0 3px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.28;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.92);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 2.25em;
 }
 
 .poster-name {
@@ -1473,7 +1659,6 @@
   z-index: 2;
 }
 
-/* Overlay con degradados arriba y abajo que aparece y desaparece */
 .nf-overlay {
   position: absolute;
   inset: 0;
@@ -1571,7 +1756,6 @@
   transform: scale(0.94);
 }
 
-/* Barra vertical de brillo a la izquierda */
 .nf-brightness {
   position: absolute;
   left: max(12px, env(safe-area-inset-left));
@@ -1629,7 +1813,6 @@
   pointer-events: none;
 }
 
-/* Controles centrales: -10s | Play/Pausa | +10s */
 .nf-center-controls {
   position: absolute;
   top: 50%;
@@ -1697,7 +1880,6 @@
   animation: spin 0.75s linear infinite;
 }
 
-/* Destello de doble toque */
 .nf-seek-flash {
   position: absolute;
   top: 50%;
@@ -1758,7 +1940,6 @@
   pointer-events: none;
 }
 
-/* Barra inferior: scrubber + acciones */
 .nf-bottom {
   display: flex;
   flex-direction: column;
@@ -1882,7 +2063,6 @@
   color: #ffffff;
 }
 
-/* Barra flotante para reproductor embed (iframe) */
 .nf-embed-bar {
   position: absolute;
   inset: 0 0 auto 0;
@@ -1929,7 +2109,6 @@
   font-weight: 600;
 }
 
-/* Bloqueo de pantalla */
 .nf-lock-overlay {
   position: absolute;
   inset: 0;
@@ -1955,7 +2134,6 @@
   font-weight: 700;
 }
 
-/* Pantalla de carga / error */
 .nf-status-screen {
   position: absolute;
   inset: 0;
@@ -1989,7 +2167,6 @@
   gap: 10px;
 }
 
-/* Panel flotante: Audio, Servidores, Calidad, Subtítulos, Velocidad */
 .nf-sheet-backdrop {
   position: absolute;
   inset: 0;
@@ -2311,6 +2488,12 @@
     display: none;
   }
 
+  .nav-links {
+    padding-right: 14px;
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%);
+  }
+
   .nav-link {
     font-size: 0.82rem;
     padding: 6px 9px;
@@ -2487,22 +2670,86 @@
   }
 
   .rows-wrap {
-    padding: 6px 14px 48px;
-    gap: 22px;
+    padding: 8px 14px 52px;
+    gap: 26px;
   }
 
   .row-head {
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }
 
-  .row-title {
-    font-size: 1.08rem;
+  .row-title,
+  .row-title-btn {
+    font-size: 1.24rem;
   }
 
-  .row-scroll {
-    grid-auto-columns: calc((100% - 16px) / 3.22);
-    gap: 8px;
+  /* 2 pósters amplios + asomo del 3.º estilo Netflix */
+  .row-scroll.is-standard {
+    grid-auto-columns: calc((100% - 14px) / 2.26);
+    gap: 11px;
     padding-bottom: 4px;
+  }
+
+  .row-scroll.is-top10 {
+    gap: 12px;
+    padding: 4px 2px 6px;
+  }
+
+  .poster-card.is-numbered {
+    width: 174px;
+    padding-left: 34px;
+  }
+
+  .poster-card.is-numbered.is-rank-10 {
+    width: 190px;
+    padding-left: 50px;
+  }
+
+  .poster-rank-svg {
+    width: 60px;
+    height: 82px;
+  }
+
+  .poster-rank-svg.is-double {
+    width: 86px;
+    height: 82px;
+    left: -2px;
+  }
+
+  .poster-media {
+    border-radius: 9px;
+  }
+
+  .poster-media img.poster-brand-mark {
+    top: 7px;
+    left: 7px;
+    width: 16px;
+    height: 16px;
+  }
+
+  .poster-status-pill {
+    font-size: 0.64rem;
+    padding: 3px 8px;
+    bottom: 8px;
+  }
+
+  .poster-title-center {
+    margin-top: 8px;
+    font-size: 0.84rem;
+  }
+
+  .row-chevron {
+    width: 30px;
+    height: 68px;
+    border-radius: 9px;
+  }
+
+  .row-chevron.is-next {
+    right: -6px;
+  }
+
+  .row-chevron.is-prev {
+    left: -6px;
   }
 
   .poster-grid {
@@ -2538,6 +2785,8 @@
 .chip:focus-visible,
 .filter-select:focus-visible,
 .poster-card:focus-visible,
+.row-title-btn:focus-visible,
+.row-chevron:focus-visible,
 .tv-card:focus-visible,
 .modal-close:focus-visible,
 .hero-dot:focus-visible,
@@ -2607,10 +2856,30 @@ html.tv-mode .hero-logo {
   max-height: 140px;
 }
 
-html.tv-mode .row-scroll {
-  grid-auto-columns: minmax(190px, 224px);
+html.tv-mode .row-scroll.is-standard {
+  grid-auto-columns: minmax(204px, 240px);
   gap: 20px;
   padding: 8px 4px 14px;
+}
+
+html.tv-mode .poster-card.is-numbered {
+  width: 254px;
+  padding-left: 48px;
+}
+
+html.tv-mode .poster-card.is-numbered.is-rank-10 {
+  width: 276px;
+  padding-left: 70px;
+}
+
+html.tv-mode .poster-rank-svg {
+  width: 82px;
+  height: 116px;
+}
+
+html.tv-mode .poster-rank-svg.is-double {
+  width: 118px;
+  height: 116px;
 }
 
 html.tv-mode .poster-grid {
