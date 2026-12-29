@@ -1,6 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#171411"/>
-  <rect x="1.5" y="1.5" width="61" height="61" rx="14.5" stroke="#e2a24a" stroke-opacity="0.35" stroke-width="1.5"/>
-  <path d="M32 13L49 49H40.6L36.8 40.4H27.2L23.4 49H15L32 13ZM32 25.4L29.1 33.4H34.9L32 25.4Z" fill="#e2a24a"/>
-  <circle cx="32" cy="49" r="3" fill="#f6f1e8"/>
+​<svg xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)" viewBox="0 0 100 100" fill="none">
+<defs>
+<linearGradient id="alden-bar" x1="25" y1="68" x2="62" y2="54" gradientUnits="userSpaceOnUse">
+<stop offset="0%" stop-color="#8C0006"/>
+<stop offset="45%" stop-color="#C8000A"/>
+<stop offset="100%" stop-color="#780005"/>
+</linearGradient>
+<linearGradient id="alden-right-back" x1="48" y1="6" x2="88" y2="94" gradientUnits="userSpaceOnUse">
+<stop offset="0%" stop-color="#700004"/>
+<stop offset="50%" stop-color="#9A0007"/>
+<stop offset="100%" stop-color="#D90411"/>
+</linearGradient>
+<linearGradient id="alden-left" x1="8" y1="92" x2="40" y2="8" gradientUnits="userSpaceOnUse">
+<stop offset="0%" stop-color="#E50914"/>
+<stop offset="70%" stop-color="#C4050F"/>
+<stop offset="100%" stop-color="#8F0007"/>
+</linearGradient>
+<linearGradient id="alden-diag" x1="36" y1="6" x2="74" y2="92" gradientUnits="userSpaceOnUse">
+<stop offset="0%" stop-color="#FF1A24"/>
+<stop offset="55%" stop-color="#D6040F"/>
+<stop offset="100%" stop-color="#A80008"/>
+</linearGradient>
+</defs>
+<polygon points="32,74 38,57 59,51 62,64" fill="url(#alden-bar)"/>
+<polygon points="48,6 60,6 92,94 73,92" fill="url(#alden-right-back)"/>
+<polygon points="8,94 37,6 49,6 32,91" fill="url(#alden-left)"/>
+<polygon points="37,6 50,6 76,92 61,90" fill="url(#alden-diag)"/>
 </svg>
