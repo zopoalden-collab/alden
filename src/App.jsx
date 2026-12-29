@@ -577,3 +577,405 @@ export default function App() {
                       <h1 className="hero-title">{hero.title}</h1>
                     )}
 
+                                        {hero.genres?.length > 0 ? (
+                      <div className="hero-genres">{hero.genres.join(' • ')}</div>
+                    ) : (
+                      <div className="hero-meta">
+                        {hero.year && <span>{hero.year}</span>}
+                        {hero.vote_average > 0 && <span>★ {hero.vote_average.toFixed(1)}</span>}
+                      </div>
+                    )}
+
+                    {hero.overview && <p className="hero-overview">{hero.overview}</p>}
+
+                    <div className="hero-buttons">
+                      <button
+                        type="button"
+                        className="btn btn-hero-play"
+                        onClick={() =>
+                          setPlayerSession({
+                            media: hero.media,
+                            tmdb_id: hero.id,
+                            title: hero.title,
+                            poster_path: hero.poster_path,
+                            backdrop_path: hero.backdrop_path,
+                            season: 1,
+                            episode: 1,
+                            lang: defaultLang,
+                            startAt: 0,
+                          })
+                        }
+                      >
+                        <Play size={17} fill="currentColor" />
+                        Reproducir
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-hero-secondary"
+                        onClick={() => setDetailTarget(hero)}
+                      >
+                        <Info size={17} />
+                        Detalles
+                      </button>
+                    </div>
+                  </div>
+                  {spotlights.length > 1 && (
+                    <div className="hero-dots">
+                      {spotlights.map((s, idx) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          className={`hero-dot ${idx === spotlightIdx ? 'active' : ''}`}
+                          onClick={() => setSpotlightIdx(idx)}
+                          aria-label={`Destacado ${idx + 1}`}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              <div className="rows-wrap">
+                {library.history?.length > 0 && (
+                  <section className="catalog-row">
+                    <div className="row-head">
+                      <h2 className="row-title">Continuar viendo</h2>
+                    </div>
+                    <div className="row-scroll is-standard">
+                      {library.history.slice(0, 12).map((item) => {
+                        const pct =
+                          item.duration > 0 ? Math.round((item.position / item.duration) * 100) : 0;
+                        return (
+                          <PosterCard
+                            key={`hist-${item.media}-${item.tmdb_id}-${item.season}-${item.episode}`}
+                            item={item}
+                            compact
+                            progressPct={pct}
+                            subtitle={
+                              item.media === 'tv' && item.season
+                                ? `T${item.season} E${item.episode}`
+                                : `${pct}% visto`
+                            }
+                            onOpen={(t) => setDetailTarget(t)}
+                          />
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {(homeData?.rows || []).length > 0 ? (
+                  (homeData.rows || []).map((row) => (
+                    <CatalogRow
+                      key={row.id}
+                      row={row}
+                      onOpen={(t) => setDetailTarget(t)}
+                      onOpenLink={handleOpenRowLink}
+                    />
+                  ))
+                ) : (
+                  <div className="empty-state" style={{ margin: '48px 16px' }}>
+                    No se pudo cargar el catálogo en este momento. Revisa tu conexión o la clave de TMDB en el servidor.
+                  </div>
+                )}
+              </div>
+            </>
+          )
+        ) : tab === 'new_popular' ? (
+          <div className="page-pad has-top-pills">
+            <div className="page-header">
+              <div>
+                <h1 className="page-title">Nuevo y popular</h1>
+                <p className="page-subtitle">
+                  Tendencias de la semana, estrenos recientes, series en emisión y próximos lanzamientos.
+                </p>
+              </div>
+            </div>
+
+            {loadingNewPopular ? (
+              <div style={{ padding: 64, display: 'flex', justifyContent: 'center' }}>
+                <div className="spinner" />
+              </div>
+            ) : newPopularPage === 1 && newPopularData.rows?.length > 0 ? (
+              <div className="rows-wrap is-embedded">
+                {newPopularData.rows.map((row) => (
+                  <CatalogRow
+                    key={row.id}
+                    row={row}
+                    onOpen={(t) => setDetailTarget(t)}
+                    onOpenLink={handleOpenRowLink}
+                  />
+                ))}
+              </div>
+            ) : newPopularData.results?.length === 0 ? (
+              <div className="empty-state">No se encontraron estrenos en esta página.</div>
+            ) : (
+              <div className="poster-grid">
+                {newPopularData.results.map((item) => (
+                  <PosterCard
+                    key={`np-${item.media}-${item.id}`}
+                    item={item}
+                    onOpen={(t) => setDetailTarget(t)}
+                  />
+                ))}
+              </div>
+            )}
+
+            {!loadingNewPopular && newPopularData.total_pages > 1 && (
+              <div className="pagination">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={newPopularPage <= 1}
+                  onClick={() => {
+                    setNewPopularPage((p) => Math.max(1, p - 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                >
+                  <ChevronLeft size={16} />
+                  Anterior
+                </button>
+                <span style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
+                  Página {newPopularPage} de {newPopularData.total_pages}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={newPopularPage >= newPopularData.total_pages}
+                  onClick={() => {
+                    setNewPopularPage((p) => Math.min(newPopularData.total_pages, p + 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                >
+                  Siguiente
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            )}
+          </div>
+        ) : ['movie', 'tv', 'anime', 'asia'].includes(tab) ? (
+          <div className={`page-pad ${['movie', 'tv', 'anime', 'asia'].includes(tab) ? 'has-top-pills' : ''}`}>
+            <div className="page-header">
+              <div>
+                <h1 className="page-title">
+                  {tab === 'movie'
+                    ? 'Películas'
+                    : tab === 'tv'
+                      ? 'Series'
+                      : tab === 'anime'
+                        ? 'Anime'
+                        : 'Asia'}
+                </h1>
+                <p className="page-subtitle">
+                  {tab === 'asia'
+                    ? asiaTab === 'kdrama'
+                      ? 'K-Drama · Series coreanas por género, año y popularidad.'
+                      : 'C-Drama · Series chinas, taiwanesas y de Hong Kong por género, año y popularidad.'
+                    : 'Explora por género, año u orden de popularidad.'}
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <select
+                  className="filter-select"
+                  value={selectedYear}
+                  onChange={(e) => {
+                    setSelectedYear(e.target.value);
+                    setPage(1);
+                  }}
+                  aria-label="Filtrar por año"
+                >
+                  <option value="">Todos los años</option>
+                  {years.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="filter-select"
+                  value={sortBy}
+                  onChange={(e) => {
+                    setSortBy(e.target.value);
+                    setPage(1);
+                  }}
+                  aria-label="Ordenar títulos"
+                >
+                  <option value="popularity.desc">Más populares</option>
+                  <option value="vote_average.desc">Mejor valoradas</option>
+                  <option value="primary_release_date.desc">Más recientes</option>
+                </select>
+              </div>
+            </div>
+
+            {tab === 'asia' && (
+              <div className="filters-bar" role="tablist" aria-label="Categorías de Asia">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={asiaTab === 'kdrama'}
+                  className={`chip ${asiaTab === 'kdrama' ? 'active' : ''}`}
+                  onClick={() => {
+                    setAsiaTab('kdrama');
+                    setSelectedGenre('');
+                    setPage(1);
+                  }}
+                >
+                  K-Drama
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={asiaTab === 'cdrama'}
+                  className={`chip ${asiaTab === 'cdrama' ? 'active' : ''}`}
+                  onClick={() => {
+                    setAsiaTab('cdrama');
+                    setSelectedGenre('');
+                    setPage(1);
+                  }}
+                >
+                  C-Drama
+                </button>
+              </div>
+            )}
+
+            {genres.length > 0 && (
+              <div className="filters-bar">
+                <button
+                  type="button"
+                  className={`chip ${selectedGenre === '' ? 'active' : ''}`}
+                  onClick={() => {
+                    setSelectedGenre('');
+                    setPage(1);
+                  }}
+                >
+                  Todos
+                </button>
+                {genres.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`chip ${String(selectedGenre) === String(g.id) ? 'active' : ''}`}
+                    onClick={() => {
+                      setSelectedGenre(String(g.id));
+                      setPage(1);
+                    }}
+                  >
+                    {g.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {loadingDiscover ? (
+              <div style={{ padding: 64, display: 'flex', justifyContent: 'center' }}>
+                <div className="spinner" />
+              </div>
+            ) : discoverData.results?.length === 0 ? (
+              <div className="empty-state">No se encontraron títulos con estos filtros.</div>
+            ) : (
+              <>
+                <div className="poster-grid">
+                  {(discoverData.results || []).map((item) => (
+                    <PosterCard
+                      key={`${item.media}-${item.id}`}
+                      item={item}
+                      onOpen={(t) => setDetailTarget(t)}
+                    />
+                  ))}
+                </div>
+
+                {discoverData.total_pages > 1 && (
+                  <div className="pagination">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={page <= 1}
+                      onClick={() => {
+                        setPage((p) => Math.max(1, p - 1));
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    >
+                      <ChevronLeft size={16} />
+                      Anterior
+                    </button>
+                    <span style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
+                      Página {page} de {discoverData.total_pages}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={page >= discoverData.total_pages}
+                      onClick={() => {
+                        setPage((p) => Math.min(discoverData.total_pages, p + 1));
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    >
+                      Siguiente
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        ) : tab === 'live' ? (
+          <LiveTVView onPlayChannel={handlePlayChannel} />
+        ) : tab === 'profile' || tab === 'library' ? (
+          <LibraryView
+            library={library}
+            onOpenTitle={(t) => setDetailTarget(t)}
+            onClearHistory={handleClearHistory}
+            onNavigate={handleNavigate}
+          />
+        ) : (
+          <SettingsView
+            health={health}
+            languages={languages}
+            defaultLang={defaultLang}
+            onDefaultLangChange={setDefaultLang}
+          />
+        )}
+      </main>
+
+      <footer className="alden-footer">
+        <span>Alden · Plataforma personal de streaming</span>
+        <span>
+          Catálogo impulsado por la API de TMDB (sin afiliación). Motor de streams bajo licencia MIT.
+        </span>
+      </footer>
+
+      <BottomNav activeTab={tab} onNavigate={handleNavigate} />
+
+      {detailTarget && (
+        <DetailModal
+          target={detailTarget}
+          languages={languages}
+          defaultLang={defaultLang}
+          onClose={() => setDetailTarget(null)}
+          onSelectTitle={(next) => setDetailTarget(next)}
+          onWatchlistChange={refreshLibrary}
+          onLikesChange={refreshLibrary}
+          onPlay={(session) => {
+            setDetailTarget(null);
+            setPlayerSession(session);
+          }}
+        />
+      )}
+
+      {playerSession && (
+        <PlayerModal
+          session={playerSession}
+          languages={languages}
+          onClose={() => {
+            setPlayerSession(null);
+            refreshLibrary();
+          }}
+          onProgressSaved={refreshLibrary}
+        />
+      )}
+    </div>
+  );
+}
+
+
+         
