@@ -90,13 +90,11 @@ export default function LibraryView({
 
   return (
     <div className="page-pad profile-v2-page">
-      {/* Barra superior con logo Mi Alden + botones TV y Ajustes en cápsulas */}
-      <div className="profile-v2-topbar">
-        <div className="profile-v2-brand">
-          <img src="/alden-mark.svg" alt="" className="profile-v2-brand-mark" />
-          <span>Mi Alden</span>
-        </div>
-
+      {/* Barra superior: deja el espacio libre a la izquierda para Navbar.jsx y pone TV y Ajustes arriba a la derecha */}
+      <div
+        className="profile-v2-topbar"
+        style={{ position: 'relative', zIndex: 80, justifyContent: 'flex-end' }}
+      >
         {onNavigate && (
           <div className="profile-v2-top-actions">
             <button
@@ -123,14 +121,8 @@ export default function LibraryView({
 
       {/* Tarjeta principal de perfil */}
       <header className="profile-v2-card">
-        <div className="profile-v2-avatar-wrap">
-          <button
-            type="button"
-            className="profile-v2-avatar-btn"
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Cambiar foto de perfil"
-            title="Cambiar foto de perfil"
-          >
+        <div className="profile-v2-avatar-wrap" style={{ position: 'relative' }}>
+          <div className="profile-v2-avatar-btn" aria-hidden="true">
             <img
               src={avatarUrl || '/alden-mark.svg'}
               alt="Foto de perfil"
@@ -139,7 +131,24 @@ export default function LibraryView({
             <span className="profile-v2-camera-badge" aria-hidden="true">
               <Camera size={12} />
             </span>
-          </button>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleAvatarChange}
+            aria-label="Cambiar foto de perfil"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              opacity: 0,
+              cursor: 'pointer',
+              zIndex: 5,
+            }}
+          />
 
           {avatarUrl && (
             <button
@@ -148,18 +157,11 @@ export default function LibraryView({
               onClick={handleResetAvatar}
               aria-label="Quitar foto de perfil"
               title="Volver al logo de Alden"
+              style={{ zIndex: 6 }}
             >
               <X size={11} />
             </button>
           )}
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleAvatarChange}
-            style={{ display: 'none' }}
-          />
         </div>
 
         <div className="profile-v2-info">
