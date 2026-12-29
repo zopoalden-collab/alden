@@ -6,6 +6,7 @@ const FILTERS = [
   { id: '', label: 'Todos' },
   { id: 'movie', label: 'Películas' },
   { id: 'tv', label: 'Series' },
+  { id: 'cdrama', label: 'Mini C-Dramas' },
 ];
 
 function itemKey(item) {
@@ -144,7 +145,7 @@ export default function ClipsView({
         <div>
           <h1 className="page-title">Clips y tráilers</h1>
           <p className="page-subtitle">
-            Avances oficiales de películas y series en tendencia. Toca para reproducir aquí mismo.
+            Avances oficiales de películas, series y miniseries chinas. Toca para reproducir aquí mismo.
           </p>
         </div>
 
@@ -186,7 +187,11 @@ export default function ClipsView({
               const isLiked = Object.prototype.hasOwnProperty.call(likeOverrides, key)
                 ? likeOverrides[key]
                 : likeKeys.has(key);
-              const mediaLabel = clip.media === 'tv' ? 'Serie' : 'Película';
+              const mediaLabel = mediaFilter === 'cdrama'
+                ? 'Mini C-Drama'
+                : clip.media === 'tv'
+                ? 'Serie'
+                : 'Película';
               const tagText = clip.badge || `${clip.trailer_type || 'Tráiler'}${clip.trailer_lang ? ` · ${clip.trailer_lang}` : ''}`;
 
               return (
@@ -338,3 +343,4 @@ export default function ClipsView({
     </div>
   );
 }
+
