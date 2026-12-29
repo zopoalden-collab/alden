@@ -294,12 +294,26 @@ class AldenHandler(BaseHTTPRequestHandler):
                     status=503,
                 )
             traceback.print_exc()
-            return self._send_json({"ok": False, "error": "internal_error"}, status=500)
+            return self._send_json(
+                {
+                    "ok": False,
+                    "error": "internal_error",
+                    "message": f"{type(exc).__name__}: {exc}",
+                },
+                status=500,
+            )
         except ValueError as exc:
             return self._send_json({"ok": False, "error": str(exc)}, status=400)
-        except Exception:
+        except Exception as exc:
             traceback.print_exc()
-            return self._send_json({"ok": False, "error": "internal_error"}, status=500)
+            return self._send_json(
+                {
+                    "ok": False,
+                    "error": "internal_error",
+                    "message": f"{type(exc).__name__}: {exc}",
+                },
+                status=500,
+            )
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
@@ -328,9 +342,16 @@ class AldenHandler(BaseHTTPRequestHandler):
             return self._send_json({"ok": False, "error": "not_found"}, status=404)
         except ValueError as exc:
             return self._send_json({"ok": False, "error": str(exc)}, status=400)
-        except Exception:
+        except Exception as exc:
             traceback.print_exc()
-            return self._send_json({"ok": False, "error": "internal_error"}, status=500)
+            return self._send_json(
+                {
+                    "ok": False,
+                    "error": "internal_error",
+                    "message": f"{type(exc).__name__}: {exc}",
+                },
+                status=500,
+            )
 
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
@@ -341,9 +362,16 @@ class AldenHandler(BaseHTTPRequestHandler):
                 library.clear_history(query.get("media", ""), query.get("tmdb_id", ""))
                 return self._send_json({"ok": True})
             return self._send_json({"ok": False, "error": "not_found"}, status=404)
-        except Exception:
+        except Exception as exc:
             traceback.print_exc()
-            return self._send_json({"ok": False, "error": "internal_error"}, status=500)
+            return self._send_json(
+                {
+                    "ok": False,
+                    "error": "internal_error",
+                    "message": f"{type(exc).__name__}: {exc}",
+                },
+                status=500,
+            )
 
     # ── Handlers especializados ───────────────────────────────────────
     def _handle_health(self) -> None:
@@ -515,4 +543,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
