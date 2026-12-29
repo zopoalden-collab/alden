@@ -433,7 +433,6 @@ def _discover_provider(
             p["with_watch_monetization_types"] = monetization
         attempts.append((f"/discover/{m}", p, m))
 
-    # Respaldo dinámico por nombre de proveedor antes de pasar a red/temática
     cards = _fetch_with_fallbacks(
         attempts,
         platform_key=platform_key,
@@ -493,206 +492,202 @@ def get_home() -> Dict[str, Any]:
 
     ext_pool = ThreadPoolExecutor(max_workers=1)
     ext_future = ext_pool.submit(catalogs.fetch_home_rows)
-
-    # Definición de consultas base en paralelo para un inicio rápido y variado
-    specs: List[Tuple[str, str, Dict[str, Any], str]] = [
-        ("trending_day", "/trending/all/day", {}, ""),
-        ("trending_week", "/trending/all/week", {}, ""),
-        ("now_playing", "/movie/now_playing", {"page": 1, "region": "MX"}, "movie"),
-        ("movies_pop", "/movie/popular", {"page": 1}, "movie"),
-        ("tv_pop", "/tv/popular", {"page": 1}, "tv"),
-        ("latam_tv", "/discover/tv", {"with_origin_country": "MX|CO|AR|CL|PE|VE", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("thriller", "/discover/movie", {"with_genres": "53", "sort_by": "popularity.desc", "page": 1}, "movie"),
-        ("romcom", "/discover/movie", {"with_genres": "35,10749", "sort_by": "popularity.desc", "page": 1}, "movie"),
-        ("action", "/discover/movie", {"with_genres": "28", "sort_by": "popularity.desc", "page": 1}, "movie"),
-        ("spanish_tv", "/discover/tv", {"with_origin_country": "ES", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("crime_tv", "/discover/tv", {"with_genres": "80", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("anime_tv", "/discover/tv", {"with_genres": "16", "with_original_language": "ja", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("drama_tv", "/discover/tv", {"with_genres": "18", "without_genres": "16", "with_original_language": "en|es", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("scifi", "/discover/movie", {"with_genres": "878", "sort_by": "popularity.desc", "page": 1}, "movie"),
-        ("kdrama", "/discover/tv", {"with_original_language": "ko", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("cdrama", "/discover/tv", {"with_origin_country": "CN|TW|HK", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("jdrama", "/discover/tv", {"with_original_language": "ja", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("kmovies", "/discover/movie", {"with_original_language": "ko", "sort_by": "popularity.desc", "page": 1}, "movie"),
-        ("asian_movies", "/discover/movie", {"with_origin_country": "JP|KR|CN|TW|HK|TH", "sort_by": "popularity.desc", "page": 1}, "movie"),
-        ("movies_top", "/movie/top_rated", {"page": 1}, "movie"),
-    ]
-
-    # Consultas por plataforma con respaldo automático por región, proveedor y red
-    platform_jobs = {
-        "prime_movies": lambda: _discover_provider("movie", "119|9", platform_key="prime", monetization="flatrate"),
-        "prime_tv": lambda: _discover_provider("tv", "119|9", platform_key="prime", monetization="flatrate", network_ids="1024"),
-        "disney_movies": lambda: _discover_provider("movie", "337", platform_key="disney", monetization="flatrate"),
-        "disney_tv": lambda: _discover_provider("tv", "337", platform_key="disney", monetization="flatrate", network_ids="2739"),
-        "netflix_tv": lambda: _discover_provider("tv", "8", platform_key="netflix", monetization="flatrate", network_ids="213"),
-        "netflix_movies": lambda: _discover_provider("movie", "8", platform_key="netflix", monetization="flatrate"),
-        "max_tv": lambda: _discover_provider("tv", "1899|384", platform_key="max", monetization="flatrate"),
-        "max_movies": lambda: _discover_provider("movie", "1899|384", platform_key="max", monetization="flatrate"),
-        "apple_tv_shows": lambda: _discover_provider("tv", "350", platform_key="apple_tv", monetization="flatrate", network_ids="2552"),
-        "apple_tv_movies": lambda: _discover_provider("movie", "350", platform_key="apple_tv", monetization="flatrate"),
-        "paramount_tv": lambda: _discover_provider("tv", "531", platform_key="paramount", monetization="flatrate"),
-        "paramount_movies": lambda: _discover_provider("movie", "531", platform_key="paramount", monetization="flatrate"),
-        "crunchyroll_anime": lambda: _discover_provider(
-            "tv",
-            "283",
-            platform_key="crunchyroll",
-            monetization="flatrate|free|ads",
-            extra_params={"with_genres": "16"},
-            fallback_attempts=[
-                ("/discover/tv", {"with_watch_providers": "283", "watch_region": _HOME_REGION_FALLBACK, "sort_by": "popularity.desc", "page": 1}, "tv"),
-                ("/discover/tv", {"with_genres": "16", "with_original_language": "ja", "sort_by": "vote_average.desc", "vote_count.gte": 120, "page": 1}, "tv"),
-            ],
-        ),
-        "vix_tv": lambda: _discover_provider(
-            "tv",
-            "457",
-            platform_key="vix",
-            monetization="flatrate|free|ads",
-            fallback_attempts=[
-                ("/discover/tv", {"with_original_language": "es", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-            ],
-        ),
-        "vix_movies": lambda: _discover_provider(
-            "movie",
-            "457",
-            platform_key="vix",
-            monetization="flatrate|free|ads",
-            fallback_attempts=[
-                ("/discover/movie", {"with_original_language": "es", "sort_by": "popularity.desc", "page": 1}, "movie"),
-            ],
-        ),
-        "thaidrama": lambda: _fetch_with_fallbacks(
-            [
-                ("/discover/tv", {"with_origin_country": "TH", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-                ("/discover/tv", {"with_original_language": "th", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-            ],
-            min_items=6,
-        ),
-        "viki_asia": lambda: _discover_provider(
-            "tv",
-            "344",
-            platform_key="viki",
-            monetization="flatrate|free|ads",
-            fallback_attempts=[
-                ("/discover/tv", {"with_original_language": "ko|ja|zh|th", "without_genres": "16", "sort_by": "vote_average.desc", "vote_count.gte": 50, "page": 1}, "tv"),
-            ],
-        ),
-    }
-
-    results_map: Dict[str, List[Dict[str, Any]]] = {}
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        future_map = {
-            pool.submit(_safe_tmdb_get, path, params): (key, hint)
-            for key, path, params, hint in specs
-        }
-        platform_futures = {
-            pool.submit(fn): key
-            for key, fn in platform_jobs.items()
-        }
-        for future, (key, hint) in future_map.items():
-            payload = future.result() or {}
-            results_map[key] = _shape_list(payload.get("results") or [], media_hint=hint, limit=20)
-        for future, key in platform_futures.items():
-            try:
-                results_map[key] = future.result() or []
-            except Exception:
-                results_map[key] = []
-
-    trending_day = results_map.get("trending_day") or []
-    trending_week = results_map.get("trending_week") or []
-
-    apple_tv_items = _merge_interleaved([results_map.get("apple_tv_shows") or [], results_map.get("apple_tv_movies") or []], limit=20)
-    paramount_items = _merge_interleaved([results_map.get("paramount_tv") or [], results_map.get("paramount_movies") or []], limit=20)
-    vix_items = _merge_interleaved([results_map.get("vix_tv") or [], results_map.get("vix_movies") or []], limit=20)
-
-    # Top 10 hoy (números grandes 1..10)
-    top10_source = trending_day if len(trending_day) >= 6 else trending_week
-    top10_cards: List[Dict[str, Any]] = []
-    top10_keys: Set[Tuple[str, str]] = set()
-    for card in top10_source[:10]:
-        copy = dict(card)
-        copy["in_top10"] = True
-        copy["badge"] = _compute_badge(copy.get("release_date") or "")
-        top10_cards.append(copy)
-        top10_keys.add((copy["media"], copy["id"]))
-
-    hero_source = trending_week or trending_day
-    hero_candidates = [c for c in hero_source if c.get("backdrop_path") and c.get("overview")]
-    spotlight = _attach_spotlight_meta(hero_candidates[:5]) if hero_candidates else _attach_spotlight_meta(hero_source[:1])
-    hero = spotlight[0] if spotlight else None
-
-    # Evitar que los mismos títulos salgan primero en cada fila consecutiva
-    used_front: Set[Tuple[str, str]] = {(c["media"], c["id"]) for c in top10_cards[:6]}
-
-    row_defs: List[Tuple[str, str, str, Optional[Dict[str, str]], List[Dict[str, Any]], int]] = [
-        ("new_popular", "Nuevo y popular", "standard", {"tab": "new_popular"}, results_map.get("now_playing") or trending_week, 18),
-        ("prime_movies", "Prime Video · Películas", "standard", None, results_map.get("prime_movies") or [], 18),
-        ("prime_tv", "Prime Video · Series", "standard", None, results_map.get("prime_tv") or [], 18),
-        ("disney_movies", "Disney+ · Películas", "standard", None, results_map.get("disney_movies") or [], 18),
-        ("disney_tv", "Disney+ · Series", "standard", None, results_map.get("disney_tv") or [], 18),
-        ("netflix_tv", "Netflix · Series", "standard", None, results_map.get("netflix_tv") or [], 18),
-        ("netflix_movies", "Netflix · Películas", "standard", None, results_map.get("netflix_movies") or [], 18),
-        ("max_tv", "Max · Series", "standard", None, results_map.get("max_tv") or [], 18),
-        ("max_movies", "Max · Películas", "standard", None, results_map.get("max_movies") or [], 18),
-        ("apple_tv", "Apple TV+", "standard", None, apple_tv_items, 18),
-        ("paramount_plus", "Paramount+", "standard", None, paramount_items, 18),
-        ("crunchyroll_anime", "Crunchyroll · Anime", "standard", {"tab": "anime"}, results_map.get("crunchyroll_anime") or [], 18),
-        ("vix_es", "ViX · En español", "standard", None, vix_items, 18),
-        ("movies", "Películas populares", "standard", {"tab": "movie"}, results_map.get("movies_pop") or [], 18),
-        ("latam_tv", "Series latinoamericanas", "standard", None, results_map.get("latam_tv") or [], 18),
-        ("thriller", "Películas de suspense", "standard", {"tab": "movie", "genre": "53"}, results_map.get("thriller") or [], 18),
-        ("romcom", "Comedia romántica", "standard", {"tab": "movie", "genre": "10749"}, results_map.get("romcom") or [], 18),
-        ("action", "Películas de acción", "standard", {"tab": "movie", "genre": "28"}, results_map.get("action") or [], 18),
-        ("spanish_tv", "Series españolas", "standard", None, results_map.get("spanish_tv") or [], 18),
-        ("anime", "Anime", "standard", {"tab": "anime"}, results_map.get("anime_tv") or [], 18),
-        ("crime_tv", "Crímenes y misterio", "standard", {"tab": "tv", "genre": "80"}, results_map.get("crime_tv") or [], 18),
-        ("drama_tv", "Series dramáticas", "standard", {"tab": "tv", "genre": "18"}, results_map.get("drama_tv") or [], 18),
-        ("scifi", "Ciencia ficción", "standard", {"tab": "movie", "genre": "878"}, results_map.get("scifi") or [], 18),
-        ("kdrama", "K-Dramas", "standard", {"tab": "asia", "asiaTab": "kdrama"}, results_map.get("kdrama") or [], 18),
-        ("cdrama", "C-Dramas", "standard", {"tab": "asia", "asiaTab": "cdrama"}, results_map.get("cdrama") or [], 18),
-        ("jdrama", "J-Dramas", "standard", None, results_map.get("jdrama") or [], 18),
-        ("thaidrama", "Dramas tailandeses", "standard", None, results_map.get("thaidrama") or [], 18),
-        ("viki_asia", "Rakuten Viki · Dramas asiáticos", "standard", None, results_map.get("viki_asia") or [], 18),
-        ("kmovies", "Películas coreanas", "standard", None, results_map.get("kmovies") or [], 18),
-        ("asian_movies", "Cine asiático", "standard", None, results_map.get("asian_movies") or [], 18),
-        ("series", "Series destacadas", "standard", {"tab": "tv"}, results_map.get("tv_pop") or [], 18),
-        ("top", "Aclamadas por la crítica", "standard", {"tab": "movie", "sort": "vote_average.desc"}, results_map.get("movies_top") or [], 18),
-    ]
-
-    rows: List[Dict[str, Any]] = []
-    if top10_cards:
-        rows.append(
-            {
-                "id": "top10",
-                "title": "Top 10 hoy",
-                "style": "top10",
-                "show_titles": False,
-                "link": None,
-                "items": top10_cards,
-            }
-        )
-
-    for row_id, title, style, link, raw_cards, limit in row_defs:
-        if not raw_cards:
-            continue
-        ordered = _prioritize_unique(raw_cards, used_front, top10_keys, limit=limit, track_count=5)
-        if not ordered:
-            continue
-        rows.append(
-            {
-                "id": row_id,
-                "title": title,
-                "style": style,
-                "show_titles": True,
-                "link": link,
-                "items": ordered,
-            }
-        )
-
     try:
-        ext_rows = ext_future.result(timeout=10) or []
-    except Exception:
-        ext_rows = []
+        specs: List[Tuple[str, str, Dict[str, Any], str]] = [
+            ("trending_day", "/trending/all/day", {}, ""),
+            ("trending_week", "/trending/all/week", {}, ""),
+            ("now_playing", "/movie/now_playing", {"page": 1, "region": "MX"}, "movie"),
+            ("movies_pop", "/movie/popular", {"page": 1}, "movie"),
+            ("tv_pop", "/tv/popular", {"page": 1}, "tv"),
+            ("latam_tv", "/discover/tv", {"with_origin_country": "MX|CO|AR|CL|PE|VE", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+            ("thriller", "/discover/movie", {"with_genres": "53", "sort_by": "popularity.desc", "page": 1}, "movie"),
+            ("romcom", "/discover/movie", {"with_genres": "35,10749", "sort_by": "popularity.desc", "page": 1}, "movie"),
+            ("action", "/discover/movie", {"with_genres": "28", "sort_by": "popularity.desc", "page": 1}, "movie"),
+            ("spanish_tv", "/discover/tv", {"with_origin_country": "ES", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+            ("crime_tv", "/discover/tv", {"with_genres": "80", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+            ("anime_tv", "/discover/tv", {"with_genres": "16", "with_original_language": "ja", "sort_by": "popularity.desc", "page": 1}, "tv"),
+            ("drama_tv", "/discover/tv", {"with_genres": "18", "without_genres": "16", "with_original_language": "en|es", "sort_by": "popularity.desc", "page": 1}, "tv"),
+            ("scifi", "/discover/movie", {"with_genres": "878", "sort_by": "popularity.desc", "page": 1}, "movie"),
+            ("kdrama", "/discover/tv", {"with_original_language": "ko", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+            ("cdrama", "/discover/tv", {"with_origin_country": "CN|TW|HK", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+            ("jdrama", "/discover/tv", {"with_original_language": "ja", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+            ("kmovies", "/discover/movie", {"with_original_language": "ko", "sort_by": "popularity.desc", "page": 1}, "movie"),
+            ("asian_movies", "/discover/movie", {"with_origin_country": "JP|KR|CN|TW|HK|TH", "sort_by": "popularity.desc", "page": 1}, "movie"),
+            ("movies_top", "/movie/top_rated", {"page": 1}, "movie"),
+        ]
+
+        platform_jobs = {
+            "prime_movies": lambda: _discover_provider("movie", "119|9", platform_key="prime", monetization="flatrate"),
+            "prime_tv": lambda: _discover_provider("tv", "119|9", platform_key="prime", monetization="flatrate", network_ids="1024"),
+            "disney_movies": lambda: _discover_provider("movie", "337", platform_key="disney", monetization="flatrate"),
+            "disney_tv": lambda: _discover_provider("tv", "337", platform_key="disney", monetization="flatrate", network_ids="2739"),
+            "netflix_tv": lambda: _discover_provider("tv", "8", platform_key="netflix", monetization="flatrate", network_ids="213"),
+            "netflix_movies": lambda: _discover_provider("movie", "8", platform_key="netflix", monetization="flatrate"),
+            "max_tv": lambda: _discover_provider("tv", "1899|384", platform_key="max", monetization="flatrate"),
+            "max_movies": lambda: _discover_provider("movie", "1899|384", platform_key="max", monetization="flatrate"),
+            "apple_tv_shows": lambda: _discover_provider("tv", "350", platform_key="apple_tv", monetization="flatrate", network_ids="2552"),
+            "apple_tv_movies": lambda: _discover_provider("movie", "350", platform_key="apple_tv", monetization="flatrate"),
+            "paramount_tv": lambda: _discover_provider("tv", "531", platform_key="paramount", monetization="flatrate"),
+            "paramount_movies": lambda: _discover_provider("movie", "531", platform_key="paramount", monetization="flatrate"),
+            "crunchyroll_anime": lambda: _discover_provider(
+                "tv",
+                "283",
+                platform_key="crunchyroll",
+                monetization="flatrate|free|ads",
+                extra_params={"with_genres": "16"},
+                fallback_attempts=[
+                    ("/discover/tv", {"with_watch_providers": "283", "watch_region": _HOME_REGION_FALLBACK, "sort_by": "popularity.desc", "page": 1}, "tv"),
+                    ("/discover/tv", {"with_genres": "16", "with_original_language": "ja", "sort_by": "vote_average.desc", "vote_count.gte": 120, "page": 1}, "tv"),
+                ],
+            ),
+            "vix_tv": lambda: _discover_provider(
+                "tv",
+                "457",
+                platform_key="vix",
+                monetization="flatrate|free|ads",
+                fallback_attempts=[
+                    ("/discover/tv", {"with_original_language": "es", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+                ],
+            ),
+            "vix_movies": lambda: _discover_provider(
+                "movie",
+                "457",
+                platform_key="vix",
+                monetization="flatrate|free|ads",
+                fallback_attempts=[
+                    ("/discover/movie", {"with_original_language": "es", "sort_by": "popularity.desc", "page": 1}, "movie"),
+                ],
+            ),
+            "thaidrama": lambda: _fetch_with_fallbacks(
+                [
+                    ("/discover/tv", {"with_origin_country": "TH", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+                    ("/discover/tv", {"with_original_language": "th", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
+                ],
+                min_items=6,
+            ),
+            "viki_asia": lambda: _discover_provider(
+                "tv",
+                "344",
+                platform_key="viki",
+                monetization="flatrate|free|ads",
+                fallback_attempts=[
+                    ("/discover/tv", {"with_original_language": "ko|ja|zh|th", "without_genres": "16", "sort_by": "vote_average.desc", "vote_count.gte": 50, "page": 1}, "tv"),
+                ],
+            ),
+        }
+
+        results_map: Dict[str, List[Dict[str, Any]]] = {}
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            future_map = {
+                pool.submit(_safe_tmdb_get, path, params): (key, hint)
+                for key, path, params, hint in specs
+            }
+            platform_futures = {
+                pool.submit(fn): key
+                for key, fn in platform_jobs.items()
+            }
+            for future, (key, hint) in future_map.items():
+                payload = future.result() or {}
+                results_map[key] = _shape_list(payload.get("results") or [], media_hint=hint, limit=20)
+            for future, key in platform_futures.items():
+                try:
+                    results_map[key] = future.result() or []
+                except Exception:
+                    results_map[key] = []
+
+        trending_day = results_map.get("trending_day") or []
+        trending_week = results_map.get("trending_week") or []
+
+        apple_tv_items = _merge_interleaved([results_map.get("apple_tv_shows") or [], results_map.get("apple_tv_movies") or []], limit=20)
+        paramount_items = _merge_interleaved([results_map.get("paramount_tv") or [], results_map.get("paramount_movies") or []], limit=20)
+        vix_items = _merge_interleaved([results_map.get("vix_tv") or [], results_map.get("vix_movies") or []], limit=20)
+
+        top10_source = trending_day if len(trending_day) >= 6 else trending_week
+        top10_cards: List[Dict[str, Any]] = []
+        top10_keys: Set[Tuple[str, str]] = set()
+        for card in top10_source[:10]:
+            copy = dict(card)
+            copy["in_top10"] = True
+            copy["badge"] = _compute_badge(copy.get("release_date") or "")
+            top10_cards.append(copy)
+            top10_keys.add((copy["media"], copy["id"]))
+
+        hero_source = trending_week or trending_day
+        hero_candidates = [c for c in hero_source if c.get("backdrop_path") and c.get("overview")]
+        spotlight = _attach_spotlight_meta(hero_candidates[:5]) if hero_candidates else _attach_spotlight_meta(hero_source[:1])
+        hero = spotlight[0] if spotlight else None
+
+        used_front: Set[Tuple[str, str]] = {(c["media"], c["id"]) for c in top10_cards[:6]}
+
+        row_defs: List[Tuple[str, str, str, Optional[Dict[str, str]], List[Dict[str, Any]], int]] = [
+            ("new_popular", "Nuevo y popular", "standard", {"tab": "new_popular"}, results_map.get("now_playing") or trending_week, 18),
+            ("prime_movies", "Prime Video · Películas", "standard", None, results_map.get("prime_movies") or [], 18),
+            ("prime_tv", "Prime Video · Series", "standard", None, results_map.get("prime_tv") or [], 18),
+            ("disney_movies", "Disney+ · Películas", "standard", None, results_map.get("disney_movies") or [], 18),
+            ("disney_tv", "Disney+ · Series", "standard", None, results_map.get("disney_tv") or [], 18),
+            ("netflix_tv", "Netflix · Series", "standard", None, results_map.get("netflix_tv") or [], 18),
+            ("netflix_movies", "Netflix · Películas", "standard", None, results_map.get("netflix_movies") or [], 18),
+            ("max_tv", "Max · Series", "standard", None, results_map.get("max_tv") or [], 18),
+            ("max_movies", "Max · Películas", "standard", None, results_map.get("max_movies") or [], 18),
+            ("apple_tv", "Apple TV+", "standard", None, apple_tv_items, 18),
+            ("paramount_plus", "Paramount+", "standard", None, paramount_items, 18),
+            ("crunchyroll_anime", "Crunchyroll · Anime", "standard", {"tab": "anime"}, results_map.get("crunchyroll_anime") or [], 18),
+            ("vix_es", "ViX · En español", "standard", None, vix_items, 18),
+            ("movies", "Películas populares", "standard", {"tab": "movie"}, results_map.get("movies_pop") or [], 18),
+            ("latam_tv", "Series latinoamericanas", "standard", None, results_map.get("latam_tv") or [], 18),
+            ("thriller", "Películas de suspense", "standard", {"tab": "movie", "genre": "53"}, results_map.get("thriller") or [], 18),
+            ("romcom", "Comedia romántica", "standard", {"tab": "movie", "genre": "10749"}, results_map.get("romcom") or [], 18),
+            ("action", "Películas de acción", "standard", {"tab": "movie", "genre": "28"}, results_map.get("action") or [], 18),
+            ("spanish_tv", "Series españolas", "standard", None, results_map.get("spanish_tv") or [], 18),
+            ("anime", "Anime", "standard", {"tab": "anime"}, results_map.get("anime_tv") or [], 18),
+            ("crime_tv", "Crímenes y misterio", "standard", {"tab": "tv", "genre": "80"}, results_map.get("crime_tv") or [], 18),
+            ("drama_tv", "Series dramáticas", "standard", {"tab": "tv", "genre": "18"}, results_map.get("drama_tv") or [], 18),
+            ("scifi", "Ciencia ficción", "standard", {"tab": "movie", "genre": "878"}, results_map.get("scifi") or [], 18),
+            ("kdrama", "K-Dramas", "standard", {"tab": "asia", "asiaTab": "kdrama"}, results_map.get("kdrama") or [], 18),
+            ("cdrama", "C-Dramas", "standard", {"tab": "asia", "asiaTab": "cdrama"}, results_map.get("cdrama") or [], 18),
+            ("jdrama", "J-Dramas", "standard", None, results_map.get("jdrama") or [], 18),
+            ("thaidrama", "Dramas tailandeses", "standard", None, results_map.get("thaidrama") or [], 18),
+            ("viki_asia", "Rakuten Viki · Dramas asiáticos", "standard", None, results_map.get("viki_asia") or [], 18),
+            ("kmovies", "Películas coreanas", "standard", None, results_map.get("kmovies") or [], 18),
+            ("asian_movies", "Cine asiático", "standard", None, results_map.get("asian_movies") or [], 18),
+            ("series", "Series destacadas", "standard", {"tab": "tv"}, results_map.get("tv_pop") or [], 18),
+            ("top", "Aclamadas por la crítica", "standard", {"tab": "movie", "sort": "vote_average.desc"}, results_map.get("movies_top") or [], 18),
+        ]
+
+        rows: List[Dict[str, Any]] = []
+        if top10_cards:
+            rows.append(
+                {
+                    "id": "top10",
+                    "title": "Top 10 hoy",
+                    "style": "top10",
+                    "show_titles": False,
+                    "link": None,
+                    "items": top10_cards,
+                }
+            )
+
+        for row_id, title, style, link, raw_cards, limit in row_defs:
+            if not raw_cards:
+                continue
+            ordered = _prioritize_unique(raw_cards, used_front, top10_keys, limit=limit, track_count=5)
+            if not ordered:
+                continue
+            rows.append(
+                {
+                    "id": row_id,
+                    "title": title,
+                    "style": style,
+                    "show_titles": True,
+                    "link": link,
+                    "items": ordered,
+                }
+            )
+
+        try:
+            ext_rows = ext_future.result(timeout=10) or []
+        except Exception:
+            ext_rows = []
     finally:
         ext_pool.shutdown(wait=False, cancel_futures=True)
 
