@@ -1,6 +1,7 @@
 """Persistencia local en SQLite para la biblioteca personal de Alden."""
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 import threading
 import time
@@ -26,7 +27,7 @@ def init_db() -> None:
     with _LOCK:
         if _INITIALIZED:
             return
-        with _connect() as conn:
+        with closing(_connect()) as conn, conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS watchlist (
@@ -63,7 +64,7 @@ def init_db() -> None:
 
 def list_watchlist() -> List[Dict[str, Any]]:
     init_db()
-    with _connect() as conn:
+    with closing(_connect()) as conn:
         rows = conn.execute(
             """
             SELECT media, tmdb_id, title, poster_path, backdrop_path, year, vote_average, added_at
@@ -77,7 +78,7 @@ def list_watchlist() -> List[Dict[str, Any]]:
 
 def is_in_watchlist(media: str, tmdb_id: str) -> bool:
     init_db()
-    with _connect() as conn:
+    with closing(_connect()) as conn:
         row = conn.execute(
             "SELECT 1 FROM watchlist WHERE media = ? AND tmdb_id = ?",
             (media, str(tmdb_id)),
@@ -93,7 +94,7 @@ def toggle_watchlist(item: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("invalid_tmdb_id")
     action = str(item.get("action") or "toggle").lower()
 
-    with _LOCK, _connect() as conn:
+    with _LOCK, closing(_connect()) as conn, conn:
         exists = conn.execute(
             "SELECT 1 FROM watchlist WHERE media = ? AND tmdb_id = ?",
             (media, tmdb_id),
@@ -139,7 +140,7 @@ def save_progress(item: Dict[str, Any]) -> Dict[str, Any]:
     duration = max(0.0, float(item.get("duration") or 0.0))
     now = int(time.time())
 
-    with _LOCK, _connect() as conn:
+    with _LOCK, closing(_connect()) as conn, conn:
         conn.execute(
             """
             INSERT INTO watch_progress
@@ -176,7 +177,7 @@ def save_progress(item: Dict[str, Any]) -> Dict[str, Any]:
 def get_progress(media: str, tmdb_id: str, season: int = 0, episode: int = 0) -> Optional[Dict[str, Any]]:
     init_db()
     norm_media = "tv" if media == "tv" else "movie"
-    with _connect() as conn:
+    with closing(_connect()) as conn:
         if norm_media == "tv" and season == 0 and episode == 0:
             row = conn.execute(
                 """
@@ -200,7 +201,7 @@ def get_progress(media: str, tmdb_id: str, season: int = 0, episode: int = 0) ->
 
 def list_history(limit: int = 60) -> List[Dict[str, Any]]:
     init_db()
-    with _connect() as conn:
+    with closing(_connect()) as conn:
         rows = conn.execute(
             """
             SELECT * FROM watch_progress
@@ -214,7 +215,7 @@ def list_history(limit: int = 60) -> List[Dict[str, Any]]:
 
 def clear_history(media: str = "", tmdb_id: str = "") -> None:
     init_db()
-    with _LOCK, _connect() as conn:
+    with _LOCK, closing(_connect()) as conn, conn:
         if media and tmdb_id:
             conn.execute(
                 "DELETE FROM watch_progress WHERE media = ? AND tmdb_id = ?",
@@ -229,3 +230,4 @@ def library_snapshot() -> Dict[str, Any]:
         "watchlist": list_watchlist(),
         "history": list_history(60),
     }
+
