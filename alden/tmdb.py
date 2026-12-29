@@ -296,191 +296,6 @@ def _priorizar_único(
     devolver ordenado
 
 
-_HOME_REGION_PRIMARY = "MX"
-_HOME_REGION_FALLBACK = "US"
-
-_PLATFORM_MATCHERS: Dict[str, Tuple[Tuple[str, ...], str]] = {
-    "prime": (("amazon prime video", "prime video"), r"\b(?:amazon\s+)?prime\s+video\b"),
-    "disney": (("disney plus", "disney+"), r"\bdisney(?:\+|\s+plus\b)"),
-    "netflix": (("netflix",), r"\bnetflix\b"),
-    "máx": (("máx", "hbo máx"), r"\bhbo\s+máx\b"),
-    "apple_tv": (("apple tv+", "apple tv plus"), r"\bapple\s+tv(?:\+|\s+plus\b)"),
-    "paramount": (("paramount+", "paramount plus"), r"\bparamount(?:\+|\s+plus\b)"),
-    "crunchyroll": (("crunchyroll",), r"\bcrunchyroll\b"),
-    "vix": (("vix",), r"\bvix\b"),
-    "viki": (("rakuten viki", "viki"), r"\bviki\b"),
-}
-
-_EXCLUED_PROVIDER_TOKENS = ("channel", "canal", "store", "addon", "with ads")
-
-
-def _merge_interleaved(lists: List[List[Dict[str, Any]]], limit: int = 20) -> List[Dict[str, Any]]:
-    Salida: Lista[Dict[str, Any]] = []
-    visto: Set[Tuple[str, str]] = set()
-    max_len = max((len(lst) para lst en listas), default=0)
-    para idx en range(max_len):
-        para lst en listas:
-            Si idx >= len(lst):
-                continuar
-            tarjeta = lst[idx]
-            clave = (tarjeta["media"], tarjeta["id"])
-            si se ve la llave:
-                continuar
-            seen.add(key)
-            out.append(card)
-            Si len(out) >= límite:
-                regresar
-    regresar
-
-
-def _resolve_provider_ids(media: str, region: str, platform_key: str) -> str:
-    matcher = _PLATFORM_MATCHERS.get(platform_key)
-    Si no es un comparador:
-        devolver ""
-    nombres_exactos, patrón = coincidente
-    m = _norm_media(media)
-    datos = _safe_tmdb_get(f"/watch/providers/{m}", {"watch_region": region}, ttl=_TTL_LONG)
-    encontrado: List[str] = []
-    para entrada en data.get("resultados") o []:
-        pid = entry.get("provider_id")
-        if not pid:
-            continuar
-        raw_name = str(entry.get("provider_name") or "").strip().lower()
-        if not raw_name:
-            continuar
-        si alguno(tok en raw_name para tok en _EXCLUDED_PROVIDER_TOKENS):
-            continuar
-        Si raw_name está en exact_names o re.search(pattern, raw_name):
-            spid = str(pid)
-            Si no se encuentra el spid:
-                found.append(spid)
-    return "|".join(found)
-
-
-def _fetch_with_fallbacks(
-    intentos: Lista[Tupla[str, Diccionario[str, Cualquiera], str]],
-    *,
-    platform_key: str = "",
-    media_for_dynamic: str = "",
-    monetización: str = "",
-    regiones_dinámicas: Tupla[str, ...] = (_REGIÓN_INICIO_PRIMARIA, _REGIÓN_INICIO_RESERVA),
-    min_items: int = 6,
-    límite: int = 20,
-) -> Lista[Diccionario[str, Cualquiera]]:
-    mejor: Lista[Diccionario[str, Cualquiera]] = []
-    tried_provider_queries: Set[Tuple[str, str]] = set()
-
-    para ruta, parámetros, sugerencia en intentos:
-        Si path.startswith("/discover/") y params.get("with_watch_providers") y params.get("watch_region"):
-            tried_provider_queries.add((str(params["watch_region"]), str(params["with_watch_providers"])))
-        payload = _safe_tmdb_get(path, params)
-        tarjetas = _shape_list(payload.get("results") or [], media_hint=hint, limit=limit)
-        Si len(cards) > len(best):
-            mejor = tarjetas
-        Si len(best) >= min_items:
-            devolver mejor
-
-    si platform_key y media_for_dynamic:
-        m = _norm_media(media_for_dynamic)
-        para cada región en regiones_dinámicas:
-            resuelto = _resolver_proveedores_ids(m, región, clave_plataforma)
-            si no se resuelve o (región, resuelto) en tried_provider_queries:
-                continuar
-            tried_provider_queries.add((region, resolved))
-            dyn_params: Dict[str, Any] = {
-                "with_watch_providers": resuelto,
-                "watch_region": región,
-                "sort_by": "popularity.desc",
-                "página": 1,
-            }
-            Si se trata de monetización:
-                dyn_params["with_watch_monetization_types"] = monetization
-            payload = _safe_tmdb_get(f"/discover/{m}", dyn_params)
-            tarjetas = _shape_list(payload.get("results") or [], media_hint=m, limit=limit)
-            Si len(cards) > len(best):
-                mejor = tarjetas
-            Si len(best) >= min_items:
-                devolver mejor
-
-    devolver mejor
-
-
-def _discover_provider(
-    media: str,
-    provider_ids: str,
-    *,
-    platform_key: str,
-    monetización: str = "tarifa plana",
-    network_ids: str = "",
-    extra_params: Optional[Dict[str, Any]] = None,
-    fallback_attempts: Optional[List[Tuple[str, Dict[str, Any], str]]] = None,
-    min_items: int = 6,
-) -> Lista[Diccionario[str, Cualquiera]]:
-    m = _norm_media(media)
-    base_extra = dict(extra_params o {})
-    intentos: List[Tuple[str, Dict[str, Any], str]] = []
-
-    para cada región en (_REGIÓN_ORIGEN_PRINCIPAL, _REGIÓN_ORIGEN_RESERVA):
-        p: Dict[str, Any] = {
-            "with_watch_providers": provider_ids,
-            "watch_region": región,
-            "sort_by": "popularity.desc",
-            "página": 1,
-            **base_extra,
-        }
-        Si se trata de monetización:
-            p["with_watch_monetization_types"] = monetización
-        attempts.append((f"/discover/{m}", p, m))
-
-    # Respaldo dinámico por nombre de proveedor antes de pasar a red/temática
-    tarjetas = _fetch_with_fallbacks(
-        intentos,
-        platform_key=platform_key,
-        media_for_dynamic=m,
-        monetización=monetización,
-        min_items=min_items,
-    )
-    Si len(cards) >= min_items:
-        Tarjetas de devolución
-
-    extra_attempts: List[Tuple[str, Dict[str, Any], str]] = []
-    Si se trata de monetización:
-        extra_attempts.append(
-            (
-                f"/discover/{m}",
-                {
-                    "with_watch_providers": provider_ids,
-                    "watch_region": _HOME_REGION_PRIMARY,
-                    "sort_by": "popularity.desc",
-                    "página": 1,
-                    **base_extra,
-                },
-                m,
-            )
-        )
-    si m == "tv" y network_ids:
-        extra_attempts.append(
-            (
-                "/discover/tv",
-                {
-                    "with_networks": network_ids,
-                    "sort_by": "popularity.desc",
-                    "página": 1,
-                    **base_extra,
-                },
-                "tv",
-            )
-        )
-    if fallback_attempts:
-        extra_attempts.extend(fallback_attempts)
-
-    if not extra_attempts:
-        Tarjetas de devolución
-
-    alt = _fetch_with_fallbacks(extra_attempts, min_items=min_items)
-    Devuelve alt si len(alt) > len(cards) de lo contrario cards
-
-
 def get_home() -> Dict[str, Any]:
     if not get_tmdb_key():
         return {
@@ -490,7 +305,7 @@ def get_home() -> Dict[str, Any]:
             "filas": [],
         }
 
-    # Definición de consultas base en paralelo para un inicio rápido y variado
+    # Definición de consultas en paralelo para un inicio rápido y variado
     especificaciones: Lista[Tupla[str, str, Diccionario[str, Cualquiera], str]] = [
         ("trending_day", "/trending/all/day", {}, ""),
         ("trending_week", "/trending/all/week", {}, ""),
@@ -508,98 +323,21 @@ def get_home() -> Dict[str, Any]:
         ("ciencia ficción", "/descubrir/película", {"con_géneros": "878", "ordenar_por": "popularidad.desc", "página": 1}, "película"),
         ("kdrama", "/discover/tv", {"with_original_language": "ko", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
         ("cdrama", "/discover/tv", {"with_origin_country": "CN|TW|HK", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("jdrama", "/discover/tv", {"with_original_language": "ja", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-        ("kmovies", "/discover/movie", {"with_original_language": "ko", "sort_by": "popularity.desc", "page": 1}, "movie"),
-        ("asian_movies", "/discover/movie", {"with_origin_country": "JP|KR|CN|TW|HK|TH", "sort_by": "popularity.desc", "page": 1}, "movie"),
         ("movies_top", "/movie/top_rated", {"page": 1}, "movie"),
     ]
 
-    # Consultas por plataforma con respaldo automático por región, proveedor y red
-    platform_jobs = {
-        "prime_movies": lambda: _discover_provider("movie", "119|9", platform_key="prime", monetization="flatrate"),
-        "prime_tv": lambda: _discover_provider("tv", "119|9", platform_key="prime", monetization="flatrate", network_ids="1024"),
-        "disney_movies": lambda: _discover_provider("movie", "337", platform_key="disney", monetization="flatrate"),
-        "disney_tv": lambda: _discover_provider("tv", "337", platform_key="disney", monetization="flatrate", network_ids="2739"),
-        "netflix_tv": lambda: _discover_provider("tv", "8", platform_key="netflix", monetization="flatrate", network_ids="213"),
-        "netflix_movies": lambda: _discover_provider("movie", "8", platform_key="netflix", monetization="flatrate"),
-        "max_tv": lambda: _discover_provider("tv", "1899|384", platform_key="max", monetization="flatrate"),
-        "max_movies": lambda: _discover_provider("movie", "1899|384", platform_key="max", monetization="flatrate"),
-        "apple_tv_shows": lambda: _discover_provider("tv", "350", platform_key="apple_tv", monetization="flatrate", network_ids="2552"),
-        "apple_tv_movies": lambda: _discover_provider("movie", "350", platform_key="apple_tv", monetization="flatrate"),
-        "paramount_tv": lambda: _discover_provider("tv", "531", platform_key="paramount", monetization="flatrate"),
-        "paramount_movies": lambda: _discover_provider("movie", "531", platform_key="paramount", monetization="flatrate"),
-        "crunchyroll_anime": lambda: _discover_provider(
-            "tv",
-            "283",
-            platform_key="crunchyroll",
-            monetización="tarifa plana|gratis|anuncios",
-            extra_params={"with_genres": "16"},
-            fallback_attempts=[
-                ("/discover/tv", {"with_watch_providers": "283", "watch_region": _HOME_REGION_FALLBACK, "sort_by": "popularity.desc", "page": 1}, "tv"),
-                ("/discover/tv", {"with_genres": "16", "with_original_language": "ja", "sort_by": "vote_average.desc", "vote_count.gte": 120, "page": 1}, "tv"),
-            ],
-        ),
-        "vix_tv": lambda: _discover_provider(
-            "tv",
-            "457",
-            platform_key="vix",
-            monetización="tarifa plana|gratis|anuncios",
-            fallback_attempts=[
-                ("/discover/tv", {"with_original_language": "es", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-            ],
-        ),
-        "vix_movies": lambda: _discover_provider(
-            "película",
-            "457",
-            platform_key="vix",
-            monetización="tarifa plana|gratis|anuncios",
-            fallback_attempts=[
-                ("/discover/movie", {"with_original_language": "es", "sort_by": "popularity.desc", "page": 1}, "movie"),
-            ],
-        ),
-        "thaidrama": lambda: _fetch_with_fallbacks(
-            [
-                ("/discover/tv", {"with_origin_country": "TH", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-                ("/discover/tv", {"with_original_language": "th", "without_genres": "16", "sort_by": "popularity.desc", "page": 1}, "tv"),
-            ],
-            min_items=6,
-        ),
-        "viki_asia": lambda: _discover_provider(
-            "tv",
-            "344",
-            platform_key="viki",
-            monetización="tarifa plana|gratis|anuncios",
-            fallback_attempts=[
-                ("/discover/tv", {"with_original_language": "ko|ja|zh|th", "without_genres": "16", "sort_by": "vote_average.desc", "vote_count.gte": 50, "page": 1}, "tv"),
-            ],
-        ),
-    }
-
     results_map: Dict[str, List[Dict[str, Any]]] = {}
-    con ThreadPoolExecutor(max_workers=8) como pool:
+    con ThreadPoolExecutor(max_workers=6) como pool:
         future_map = {
             pool.submit(_safe_tmdb_get, path, params): (clave, sugerencia)
             para clave, ruta, parámetros, sugerencia en las especificaciones
         }
-        platform_futures = {
-            pool.submit(fn): clave
-            para clave, fn en platform_jobs.items()
-        }
         para futuro, (clave, pista) en future_map.items():
             payload = future.result() o {}
             results_map[key] = _shape_list(payload.get("results") or [], media_hint=hint, limit=20)
-        Para el futuro, clave en platform_futures.items():
-            prueba:
-                results_map[clave] = futuro.resultado() o []
-            excepto Excepción:
-                results_map[key] = []
 
     día_tendencia = mapa_resultados.get("día_tendencia") o []
     semana_tendencia = mapa_resultados.get("semana_tendencia") o []
-
-    apple_tv_items = _merge_interleaved([results_map.get("apple_tv_shows") or [], results_map.get("apple_tv_movies") or []], limit=20)
-    paramount_items = _merge_interleaved([results_map.get("paramount_tv") or [], results_map.get("paramount_movies") or []], limit=20)
-    vix_items = _merge_interleaved([results_map.get("vix_tv") or [], results_map.get("vix_movies") or []], limit=20)
 
     # Top 10 hoy (números grandes 1..10)
     top10_source = trending_day si len(trending_day) >= 6 sino trending_week
@@ -622,18 +360,6 @@ def get_home() -> Dict[str, Any]:
 
     row_defs: List[Tuple[str, str, str, Optional[Dict[str, str]], List[Dict[str, Any]], int]] = [
         ("new_popular", "Nuevo y popular", "standard", {"tab": "new_popular"}, results_map.get("now_playing") or trending_week, 18),
-        ("prime_movies", "Prime Video · Películas", "standard", None, results_map.get("prime_movies") o [], 18),
-        ("prime_tv", "Prime Video · Series", "standard", None, results_map.get("prime_tv") o [], 18),
-        ("disney_movies", "Disney+ · Películas", "standard", None, results_map.get("disney_movies") o [], 18),
-        ("disney_tv", "Disney+ · Series", "standard", None, results_map.get("disney_tv") o [], 18),
-        ("netflix_tv", "Netflix · Series", "standard", None, results_map.get("netflix_tv") o [], 18),
-        ("netflix_movies", "Netflix · Películas", "standard", None, results_map.get("netflix_movies") o [], 18),
-        ("max_tv", "Max · Series", "standard", None, results_map.get("max_tv") o [], 18),
-        ("max_movies", "Max · Películas", "standard", None, results_map.get("max_movies") o [], 18),
-        ("apple_tv", "Apple TV+", "estándar", Ninguno, apple_tv_items, 18),
-        ("paramount_plus", "Paramount+", "standard", Ninguno, paramount_items, 18),
-        ("crunchyroll_anime", "Crunchyroll · Anime", "standard", {"tab": "anime"}, results_map.get("crunchyroll_anime") o [], 18),
-        ("vix_es", "ViX · En español", "standard", Ninguno, vix_items, 18),
         ("movies", "Películas populares", "standard", {"tab": "movie"}, results_map.get("movies_pop") o [], 18),
         ("latam_tv", "Series latinoamericanas", "standard", None, results_map.get("latam_tv") o [], 18),
         ("thriller", "Películas de suspense", "standard", {"tab": "movie", "genre": "53"}, results_map.get("thriller") or [], 18),
@@ -646,11 +372,6 @@ def get_home() -> Dict[str, Any]:
         ("scifi", "Ciencia ficción", "standard", {"tab": "movie", "genre": "878"}, results_map.get("scifi") or [], 18),
         ("kdrama", "K-Dramas", "estándar", {"tab": "asia", "asiaTab": "kdrama"}, results_map.get("kdrama") o [], 18),
         ("cdrama", "C-Dramas", "standard", {"tab": "asia", "asiaTab": "cdrama"}, results_map.get("cdrama") o [], 18),
-        ("jdrama", "J-Dramas", "standard", None, results_map.get("jdrama") o [], 18),
-        ("thaidrama", "Dramas tailandeses", "standard", None, results_map.get("thaidrama") o [], 18),
-        ("viki_asia", "Rakuten Viki · Dramas asiáticos", "standard", None, results_map.get("viki_asia") o [], 18),
-        ("kmovies", "Películas coreanas", "standard", None, results_map.get("kmovies") o [], 18),
-        ("asian_movies", "Cine asiático", "standard", None, results_map.get("asian_movies") o [], 18),
         ("series", "Series destacadas", "standard", {"tab": "tv"}, results_map.get("tv_pop") or [], 18),
         ("top", "Aclamadas por la crítica", "standard", {"tab": "movie", "sort": "vote_average.desc"}, results_map.get("movies_top") o [], 18),
     ]
