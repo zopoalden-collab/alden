@@ -354,7 +354,7 @@ export default function App() {
     setSortBy('popularity.desc');
     setPage(1);
     setNewPopularPage(1);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
   };
 
   const handleOpenRowLink = (link) => {
@@ -367,7 +367,7 @@ export default function App() {
     setSortBy(link.sort || 'popularity.desc');
     setPage(1);
     setNewPopularPage(1);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
   };
 
   const handleClearHistory = () => {
@@ -426,7 +426,7 @@ export default function App() {
       if (tab !== 'home') {
         setTab('home');
         setSearchQuery('');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo(0, 0);
         return true;
       }
       return false;
@@ -576,7 +576,6 @@ export default function App() {
                     ) : (
                       <h1 className="hero-title">{hero.title}</h1>
                     )}
-
                                         {hero.genres?.length > 0 ? (
                       <div className="hero-genres">{hero.genres.join(' • ')}</div>
                     ) : (
@@ -729,7 +728,7 @@ export default function App() {
                   disabled={newPopularPage <= 1}
                   onClick={() => {
                     setNewPopularPage((p) => Math.max(1, p - 1));
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    window.scrollTo(0, 0);
                   }}
                 >
                   <ChevronLeft size={16} />
@@ -744,7 +743,7 @@ export default function App() {
                   disabled={newPopularPage >= newPopularData.total_pages}
                   onClick={() => {
                     setNewPopularPage((p) => Math.min(newPopularData.total_pages, p + 1));
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    window.scrollTo(0, 0);
                   }}
                 >
                   Siguiente
@@ -892,7 +891,7 @@ export default function App() {
                       disabled={page <= 1}
                       onClick={() => {
                         setPage((p) => Math.max(1, p - 1));
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                        window.scrollTo(0, 0);
                       }}
                     >
                       <ChevronLeft size={16} />
@@ -907,7 +906,7 @@ export default function App() {
                       disabled={page >= discoverData.total_pages}
                       onClick={() => {
                         setPage((p) => Math.min(discoverData.total_pages, p + 1));
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                        window.scrollTo(0, 0);
                       }}
                     >
                       Siguiente
@@ -978,4 +977,5 @@ export default function App() {
 }
 
 
-         
+                
+
