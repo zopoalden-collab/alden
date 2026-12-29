@@ -75,3 +75,4 @@ def get_public_status() -> Dict[str, object]:
         "opensubtitles_configured": bool((os.environ.get("OPENSUBTITLES_API_KEY") or "").strip()),
         "pluto_enabled": (os.environ.get("ALDEN_PLUTO_ENABLED") or "1").strip().lower() not in ("0", "false", "no", "off"),
     }
+
