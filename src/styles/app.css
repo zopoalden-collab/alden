@@ -9,7 +9,7 @@
 }
 
 .alden-nav {
-  position: fixed;
+  position: absolute;
   inset: 0 0 auto 0;
   min-height: var(--nav-height, 60px);
   z-index: 60;
@@ -26,7 +26,7 @@
   overflow: visible;
 }
 
-/* Degradado superior inicial */
+/* Degradado superior sutil y transparente */
 .alden-nav::before {
   content: '';
   position: absolute;
@@ -35,35 +35,34 @@
   pointer-events: none;
   background: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 0.9) 0%,
-    rgba(0, 0, 0, 0.48) 60%,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.18) 60%,
     rgba(0, 0, 0, 0) 100%
   );
   opacity: 1;
   transition: opacity 240ms var(--ease-out);
 }
 
-/* Fondo translúcido al desplazarse (evita backdrop-filter en el header para no atrapar position: fixed) */
+/* Desactivado el fondo oscuro al hacer scroll */
 .alden-nav::after {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: rgba(8, 8, 10, 0.86);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: none;
   opacity: 0;
-  transition: opacity 240ms var(--ease-out);
 }
 
 .alden-nav.scrolled::before {
-  opacity: 0;
+  opacity: 1;
 }
 
 .alden-nav.scrolled::after {
-  opacity: 1;
+  opacity: 0;
 }
 
 .nav-top-row {
@@ -3152,6 +3151,76 @@
   padding-bottom: max(106px, calc(env(safe-area-inset-bottom) + 92px));
 }
 
+/* ── Mi Alden / Perfil compacto ────────────────────────────── */
+.profile-header,
+.profile-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  margin-bottom: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 18px;
+}
+
+.profile-avatar,
+.profile-avatar-btn,
+.profile-logo {
+  width: 68px;
+  height: 68px;
+  min-width: 68px;
+  min-height: 68px;
+  border-radius: 50%;
+  overflow: hidden;
+  padding: 0;
+  border: 2px solid var(--accent);
+  background: #141210;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.profile-avatar img,
+.profile-avatar-btn img,
+.profile-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.profile-stats,
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.profile-stat-card,
+.stat-card {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.profile-stat-value {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.profile-stat-label {
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
 /* ── Spinner ───────────────────────────────────────────────── */
 .spinner {
   width: 28px;
@@ -3778,3 +3847,4 @@ html.tv-mode :focus-visible {
     animation: none;
   }
 }
+
