@@ -4184,4 +4184,23 @@ html.tv-mode :focus-visible {
   margin-top: 2px;
 }
 
+/* ===== Fix Mi Alden v2: quitar duplicado y activar toques ===== */
+.profile-v2-topbar {
+  position: relative;
+  z-index: 80;
+  margin-top: -2px;
+}
+
+/* Oculta el Mi Alden duplicado de arriba cuando estamos en el perfil */
+.alden-nav {
+  pointer-events: none;
+}
+.alden-nav > * {
+  pointer-events: auto;
+}
+.profile-v2-brand {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 
