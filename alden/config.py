@@ -61,10 +61,17 @@ def get_tmdb_key() -> str:
     return (os.environ.get("TMDB_API_KEY") or os.environ.get("TMDB_KEY") or "").strip()
 
 
+def get_omdb_key() -> str:
+    return (os.environ.get("OMDB_API_KEY") or os.environ.get("OMDB_KEY") or "").strip()
+
+
 def get_public_status() -> Dict[str, object]:
+    omdb_ok = bool(get_omdb_key())
     return {
         "app": "Alden",
         "tmdb_configured": bool(get_tmdb_key()),
+        "omdb_configured": omdb_ok,
+        "external_catalogs": ["internet_archive", "tvmaze", "anilist", "kitsu"] + (["omdb"] if omdb_ok else []),
         "opensubtitles_configured": bool((os.environ.get("OPENSUBTITLES_API_KEY") or "").strip()),
         "pluto_enabled": (os.environ.get("ALDEN_PLUTO_ENABLED") or "1").strip().lower() not in ("0", "false", "no", "off"),
     }
