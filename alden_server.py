@@ -202,6 +202,19 @@ class AldenHandler(BaseHTTPRequestHandler):
             if path == "/api/home":
                 return self._send_json(tmdb.get_home())
 
+            if path == "/api/new-popular":
+                return self._send_json(
+                    tmdb.get_new_popular(page=_safe_int(query.get("page"), 1, 1, 20))
+                )
+
+            if path == "/api/clips":
+                return self._send_json(
+                    tmdb.get_clips(
+                        page=_safe_int(query.get("page"), 1, 1, 20),
+                        media=query.get("media", ""),
+                    )
+                )
+
             if path == "/api/genres":
                 return self._send_json({"genres": tmdb.get_genres(query.get("media", "movie"))})
 
@@ -228,6 +241,7 @@ class AldenHandler(BaseHTTPRequestHandler):
                 media, tid = m_title.groups()
                 detail = tmdb.get_title_details(media, tid)
                 detail["in_watchlist"] = library.is_in_watchlist(media, tid)
+                detail["liked"] = library.is_liked(media, tid)
                 detail["progress"] = library.get_progress(media, tid)
                 return self._send_json(detail)
 
@@ -260,6 +274,9 @@ class AldenHandler(BaseHTTPRequestHandler):
 
             if path == "/api/library":
                 return self._send_json(library.library_snapshot())
+
+            if path == "/api/library/likes":
+                return self._send_json({"likes": library.list_likes()})
 
             if path.startswith("/api/"):
                 return self._send_json({"ok": False, "error": "not_found"}, status=404)
@@ -301,6 +318,9 @@ class AldenHandler(BaseHTTPRequestHandler):
 
             if path == "/api/library/watchlist":
                 return self._send_json(library.toggle_watchlist(body))
+
+            if path == "/api/library/likes":
+                return self._send_json(library.toggle_like(body))
 
             if path == "/api/library/progress":
                 return self._send_json(library.save_progress(body))
@@ -495,3 +515,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
