@@ -17,7 +17,7 @@ _BASE = "https://api.themoviedb.org/3"
 _IMG = "https://image.tmdb.org/t/p"
 _CACHE: Dict[str, Tuple[float, Any]] = {}
 _CACHE_LOCK = threading.Lock()
-_MAX_CACHE = 400
+_MAX_CACHE = 600
 _TTL_SHORT = 300
 _TTL_LONG = 1800
 
@@ -75,7 +75,7 @@ def _safe_tmdb_get(path: str, params: Optional[Dict[str, Any]] = None, ttl: int 
         return {}
 
 
-def _compute_badge(date_str: str) -> str:
+def _compute_badge(date_str: str, allow_upcoming: bool = False) -> str:
     s = (date_str or "").strip()
     if len(s) != 10:
         return ""
@@ -86,7 +86,50 @@ def _compute_badge(date_str: str) -> str:
     days = (date.today() - rel).days
     if 0 <= days <= 75:
         return "Recién agregada"
+    if allow_upcoming and -90 <= days < 0:
+        return "Próximamente"
     return ""
+
+
+def _pick_youtube_video(videos: List[Dict[str, Any]], lang_fallback: str = "") -> Optional[Dict[str, str]]:
+    candidates: List[Tuple[Tuple[int, int, int], Dict[str, str]]] = []
+    for vid in videos or []:
+        if str(vid.get("site") or "").lower() != "youtube":
+            continue
+        vtype = str(vid.get("type") or "")
+        if vtype not in ("Trailer", "Teaser"):
+            continue
+        key = str(vid.get("key") or "").strip()
+        if not key:
+            continue
+        iso = str(vid.get("iso_639_1") or lang_fallback or "").lower()
+        lang_order = 0 if iso == "es" else (1 if iso == "en" else 2)
+        type_order = 0 if vtype == "Trailer" else 1
+        official_order = 0 if vid.get("official") else 1
+        info = {
+            "key": key,
+            "name": str(vid.get("name") or ("Tráiler oficial" if vtype == "Trailer" else "Teaser")).strip(),
+            "type_label": "Tráiler" if vtype == "Trailer" else "Teaser",
+            "lang_label": "ES" if iso == "es" else ("EN" if iso == "en" else iso.upper()),
+        }
+        candidates.append(((lang_order, type_order, official_order), info))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x[0])
+    return candidates[0][1]
+
+
+def _fetch_trailer_video(media: str, tid: str, skip_es: bool = False) -> Optional[Dict[str, str]]:
+    if not tid or not str(tid).isdigit():
+        return None
+    m = _norm_media(media)
+    if not skip_es:
+        es_data = _safe_tmdb_get(f"/{m}/{tid}/videos", {"language": "es-MX"}, ttl=_TTL_LONG)
+        picked = _pick_youtube_video(es_data.get("results") or [], lang_fallback="es")
+        if picked:
+            return picked
+    en_data = _safe_tmdb_get(f"/{m}/{tid}/videos", {"language": "en-US"}, ttl=_TTL_LONG)
+    return _pick_youtube_video(en_data.get("results") or [], lang_fallback="en")
 
 
 def _fetch_title_logo(media: str, tid: str) -> str:
@@ -316,7 +359,7 @@ def get_home() -> Dict[str, Any]:
     used_front: Set[Tuple[str, str]] = {(c["media"], c["id"]) for c in top10_cards[:6]}
 
     row_defs: List[Tuple[str, str, str, Optional[Dict[str, str]], List[Dict[str, Any]], int]] = [
-        ("new_popular", "Nuevo y popular", "standard", None, results_map.get("now_playing") or trending_week, 18),
+        ("new_popular", "Nuevo y popular", "standard", {"tab": "new_popular"}, results_map.get("now_playing") or trending_week, 18),
         ("movies", "Películas populares", "standard", {"tab": "movie"}, results_map.get("movies_pop") or [], 18),
         ("latam_tv", "Series latinoamericanas", "standard", None, results_map.get("latam_tv") or [], 18),
         ("thriller", "Películas de suspense", "standard", {"tab": "movie", "genre": "53"}, results_map.get("thriller") or [], 18),
@@ -368,6 +411,200 @@ def get_home() -> Dict[str, Any]:
         "hero": hero,
         "spotlight": spotlight,
         "rows": rows,
+    }
+
+
+def get_new_popular(page: int = 1) -> Dict[str, Any]:
+    if not get_tmdb_key():
+        return {
+            "tmdb_configured": False,
+            "notice": _DEMO_NOTICE,
+            "page": 1,
+            "total_pages": 1,
+            "results": [],
+            "rows": [],
+        }
+
+    try:
+        p = max(1, min(20, int(page or 1)))
+    except (TypeError, ValueError):
+        p = 1
+
+    specs: List[Tuple[str, str, Dict[str, Any], str]] = [
+        ("trending", "/trending/all/week", {"page": p}, ""),
+        ("now_playing", "/movie/now_playing", {"page": p, "region": "MX"}, "movie"),
+        ("on_the_air", "/tv/on_the_air", {"page": p}, "tv"),
+        ("upcoming", "/movie/upcoming", {"page": p, "region": "MX"}, "movie"),
+    ]
+
+    results_map: Dict[str, List[Dict[str, Any]]] = {}
+    max_pages = 1
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        future_map = {
+            pool.submit(_safe_tmdb_get, path, params): (key, hint)
+            for key, path, params, hint in specs
+        }
+        for future, (key, hint) in future_map.items():
+            payload = future.result() or {}
+            max_pages = max(max_pages, int(payload.get("total_pages") or 1))
+            results_map[key] = _shape_list(payload.get("results") or [], media_hint=hint, limit=20)
+
+    trending = results_map.get("trending") or []
+    now_playing = results_map.get("now_playing") or []
+    on_the_air = results_map.get("on_the_air") or []
+    upcoming = results_map.get("upcoming") or []
+
+    top10_keys: Set[Tuple[str, str]] = {(c["media"], c["id"]) for c in trending[:10]} if p == 1 else set()
+
+    def _decorate(cards: List[Dict[str, Any]], allow_upcoming: bool = False) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        for c in cards:
+            copy = dict(c)
+            copy["in_top10"] = (copy["media"], copy["id"]) in top10_keys
+            copy["badge"] = _compute_badge(copy.get("release_date") or "", allow_upcoming=allow_upcoming)
+            out.append(copy)
+        return out
+
+    combined: List[Dict[str, Any]] = []
+    seen: Set[Tuple[str, str]] = set()
+    for card in (
+        _decorate(trending)
+        + _decorate(now_playing)
+        + _decorate(on_the_air)
+        + _decorate(upcoming, allow_upcoming=True)
+    ):
+        key = (card["media"], card["id"])
+        if key in seen:
+            continue
+        seen.add(key)
+        combined.append(card)
+
+    rows: List[Dict[str, Any]] = []
+    if p == 1:
+        used_front: Set[Tuple[str, str]] = set()
+        row_defs: List[Tuple[str, str, str, List[Dict[str, Any]], bool]] = [
+            ("np_top10", "Top 10 esta semana", "top10", trending[:10], False),
+            ("np_now", "En cines y recién estrenadas", "standard", now_playing, False),
+            ("np_air", "Series en emisión", "standard", on_the_air, False),
+            ("np_upcoming", "Próximamente", "standard", upcoming, True),
+        ]
+        for row_id, title, style, raw_cards, allow_up in row_defs:
+            if not raw_cards:
+                continue
+            if style == "top10":
+                items = _decorate(raw_cards[:10])
+                for c in items[:6]:
+                    used_front.add((c["media"], c["id"]))
+                rows.append(
+                    {
+                        "id": row_id,
+                        "title": title,
+                        "style": "top10",
+                        "show_titles": False,
+                        "link": None,
+                        "items": items,
+                    }
+                )
+            else:
+                ordered = _prioritize_unique(raw_cards, used_front, top10_keys, limit=18, track_count=5)
+                if allow_up:
+                    for item in ordered:
+                        item["badge"] = _compute_badge(item.get("release_date") or "", allow_upcoming=True)
+                rows.append(
+                    {
+                        "id": row_id,
+                        "title": title,
+                        "style": "standard",
+                        "show_titles": True,
+                        "link": None,
+                        "items": ordered,
+                    }
+                )
+
+    return {
+        "tmdb_configured": True,
+        "page": p,
+        "total_pages": min(20, max_pages),
+        "results": combined,
+        "rows": rows,
+    }
+
+
+def get_clips(page: int = 1, media: str = "") -> Dict[str, Any]:
+    if not get_tmdb_key():
+        return {
+            "tmdb_configured": False,
+            "notice": _DEMO_NOTICE,
+            "page": 1,
+            "total_pages": 1,
+            "media": "",
+            "clips": [],
+        }
+
+    try:
+        p = max(1, min(20, int(page or 1)))
+    except (TypeError, ValueError):
+        p = 1
+
+    m_filter = (media or "").strip().lower()
+    if m_filter in ("movie", "pelicula", "peliculas"):
+        path, hint = "/trending/movie/week", "movie"
+        m_filter = "movie"
+    elif m_filter in ("tv", "serie", "series"):
+        path, hint = "/trending/tv/week", "tv"
+        m_filter = "tv"
+    else:
+        path, hint = "/trending/all/week", ""
+        m_filter = ""
+
+    payload = _safe_tmdb_get(path, {"page": p}, ttl=_TTL_SHORT)
+    total_pages = min(20, max(1, int(payload.get("total_pages") or 1)))
+    candidates = _shape_list(payload.get("results") or [], media_hint=hint, limit=18)
+
+    if not candidates:
+        return {
+            "tmdb_configured": True,
+            "page": p,
+            "total_pages": total_pages,
+            "media": m_filter,
+            "clips": [],
+        }
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        future_map = {
+            pool.submit(_fetch_trailer_video, c["media"], c["id"]): c
+            for c in candidates
+        }
+        trailers_by_key: Dict[Tuple[str, str], Optional[Dict[str, str]]] = {}
+        for future, card in future_map.items():
+            try:
+                trailers_by_key[(card["media"], card["id"])] = future.result()
+            except Exception:
+                trailers_by_key[(card["media"], card["id"])] = None
+
+    clips: List[Dict[str, Any]] = []
+    for card in candidates:
+        tr = trailers_by_key.get((card["media"], card["id"]))
+        if not tr:
+            continue
+        clips.append(
+            {
+                **card,
+                "trailer_key": tr["key"],
+                "trailer_name": tr["name"],
+                "trailer_type": tr["type_label"],
+                "trailer_lang": tr["lang_label"],
+                "thumbnail": f"https://img.youtube.com/vi/{tr['key']}/hqdefault.jpg",
+                "badge": _compute_badge(card.get("release_date") or "", allow_upcoming=True),
+            }
+        )
+
+    return {
+        "tmdb_configured": True,
+        "page": p,
+        "total_pages": total_pages,
+        "media": m_filter,
+        "clips": clips,
     }
 
 
@@ -483,12 +720,10 @@ def get_title_details(media: str, tmdb_id: str) -> Dict[str, Any]:
             }
         )
 
-    trailer_key = ""
-    for vid in ((data.get("videos") or {}).get("results") or []):
-        if vid.get("site") == "YouTube" and vid.get("type") in ("Trailer", "Teaser"):
-            trailer_key = str(vid.get("key") or "")
-            if vid.get("type") == "Trailer":
-                break
+    trailer_picked = _pick_youtube_video((data.get("videos") or {}).get("results") or [], lang_fallback="es")
+    if not trailer_picked:
+        trailer_picked = _fetch_trailer_video(m, tid, skip_es=True)
+    trailer_key = trailer_picked["key"] if trailer_picked else ""
 
     seasons = []
     if m == "tv":
@@ -558,3 +793,4 @@ def get_season_episodes(tmdb_id: str, season: int) -> Dict[str, Any]:
         "name": data.get("name") or f"Temporada {sn}",
         "episodes": episodes,
     }
+
