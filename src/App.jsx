@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Info, Play, Sparkles } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Info, Play, Search, Sparkles, X } from 'lucide-react';
 import { api } from './lib/api.js';
 import Navbar from './components/Navbar.jsx';
+import BottomNav from './components/BottomNav.jsx';
+import ClipsView from './components/ClipsView.jsx';
 import PosterCard from './components/PosterCard.jsx';
 import DetailModal from './components/DetailModal.jsx';
 import PlayerModal from './components/PlayerModal.jsx';
@@ -109,6 +111,8 @@ function CatalogRow({ row, onOpen, onOpenLink }) {
 }
 
 export default function App() {
+  const searchInputRef = useRef(null);
+
   const [tab, setTab] = useState('home');
   const [asiaTab, setAsiaTab] = useState('kdrama');
   const [health, setHealth] = useState(null);
@@ -122,6 +126,16 @@ export default function App() {
   const [failedLogos, setFailedLogos] = useState({});
   const [loadingHome, setLoadingHome] = useState(true);
 
+  const [newPopularData, setNewPopularData] = useState({
+    tmdb_configured: true,
+    page: 1,
+    total_pages: 1,
+    results: [],
+    rows: [],
+  });
+  const [newPopularPage, setNewPopularPage] = useState(1);
+  const [loadingNewPopular, setLoadingNewPopular] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -134,14 +148,20 @@ export default function App() {
   const [discoverData, setDiscoverData] = useState({ results: [], total_pages: 1, page: 1 });
   const [loadingDiscover, setLoadingDiscover] = useState(false);
 
-  const [library, setLibrary] = useState({ watchlist: [], history: [] });
+  const [library, setLibrary] = useState({ watchlist: [], likes: [], history: [] });
   const [detailTarget, setDetailTarget] = useState(null);
   const [playerSession, setPlayerSession] = useState(null);
 
   const refreshLibrary = useCallback(() => {
     api
       .library()
-      .then((res) => setLibrary(res))
+      .then((res) =>
+        setLibrary({
+          watchlist: Array.isArray(res?.watchlist) ? res.watchlist : [],
+          likes: Array.isArray(res?.likes) ? res.likes : [],
+          history: Array.isArray(res?.history) ? res.history : [],
+        })
+      )
       .catch(() => {});
   }, []);
 
@@ -165,37 +185,101 @@ export default function App() {
     localStorage.setItem('alden_default_lang', defaultLang);
   }, [defaultLang]);
 
+  useEffect(() => {
+    if (tab === 'profile' || tab === 'library') {
+      refreshLibrary();
+    }
+  }, [tab, refreshLibrary]);
+
+  useEffect(() => {
+    if (tab === 'search') {
+      const timer = setTimeout(() => {
+        searchInputRef.current?.focus({ preventScroll: true });
+      }, 60);
+      return () => clearTimeout(timer);
+    }
+  }, [tab]);
+
   // Rotación suave del hero spotlight
   const spotlights = homeData?.spotlight || [];
   useEffect(() => {
-    if (spotlights.length <= 1 || tab !== 'home' || searchQuery.trim()) return;
+    if (spotlights.length <= 1 || tab !== 'home') return;
     const id = setInterval(() => {
       setSpotlightIdx((i) => (i + 1) % spotlights.length);
     }, 9000);
     return () => clearInterval(id);
-  }, [spotlights.length, tab, searchQuery]);
+  }, [spotlights.length, tab]);
 
-  // Búsqueda con debounce
+  // Búsqueda con debounce en la pestaña Buscar
   useEffect(() => {
     const q = searchQuery.trim();
     if (!q) {
       setSearchResults([]);
+      setSearching(false);
       return;
     }
+    let alive = true;
     const timer = setTimeout(() => {
       setSearching(true);
       api
         .search(q)
-        .then((res) => setSearchResults(res.results || []))
-        .catch(() => setSearchResults([]))
-        .finally(() => setSearching(false));
+        .then((res) => {
+          if (alive) setSearchResults(res.results || []);
+        })
+        .catch(() => {
+          if (alive) setSearchResults([]);
+        })
+        .finally(() => {
+          if (alive) setSearching(false);
+        });
     }, 320);
-    return () => clearTimeout(timer);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, [searchQuery]);
+
+  // Carga de Nuevo y popular
+  useEffect(() => {
+    if (tab !== 'new_popular') return;
+    let alive = true;
+    setLoadingNewPopular(true);
+    api
+      .newPopular(newPopularPage)
+      .then((res) => {
+        if (alive && res) {
+          setNewPopularData({
+            tmdb_configured: res.tmdb_configured !== false,
+            page: Number(res.page || newPopularPage),
+            total_pages: Number(res.total_pages || 1),
+            results: Array.isArray(res.results) ? res.results : [],
+            rows: Array.isArray(res.rows) ? res.rows : [],
+          });
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setNewPopularData({
+            tmdb_configured: true,
+            page: newPopularPage,
+            total_pages: 1,
+            results: [],
+            rows: [],
+          });
+        }
+      })
+      .finally(() => {
+        if (alive) setLoadingNewPopular(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [tab, newPopularPage]);
 
   // Carga de géneros y discover para Películas, Series, Anime y Asia (K-Drama / C-Drama)
   useEffect(() => {
     if (!['movie', 'tv', 'anime', 'asia'].includes(tab)) return;
+    let alive = true;
     const isAnime = tab === 'anime';
     const isAsia = tab === 'asia';
     const media = isAnime || isAsia ? 'tv' : tab;
@@ -206,10 +290,13 @@ export default function App() {
       api
         .genres(media)
         .then((res) => {
+          if (!alive) return;
           const list = res.genres || [];
           setGenres(isAsia ? list.filter((g) => String(g.id) !== '16') : list);
         })
-        .catch(() => setGenres([]));
+        .catch(() => {
+          if (alive) setGenres([]);
+        });
     } else {
       setGenres([]);
     }
@@ -227,18 +314,50 @@ export default function App() {
         originCountry: isCdrama ? 'CN|TW|HK' : '',
         withoutGenres: isAsia ? '16' : '',
       })
-      .then((res) => setDiscoverData(res))
-      .catch(() => setDiscoverData({ results: [], total_pages: 1, page: 1 }))
-      .finally(() => setLoadingDiscover(false));
+      .then((res) => {
+        if (alive) setDiscoverData(res);
+      })
+      .catch(() => {
+        if (alive) setDiscoverData({ results: [], total_pages: 1, page: 1 });
+      })
+      .finally(() => {
+        if (alive) setLoadingDiscover(false);
+      });
+
+    return () => {
+      alive = false;
+    };
   }, [tab, asiaTab, selectedGenre, selectedYear, sortBy, page]);
 
+  const suggestedItems = useMemo(() => {
+    const out = [];
+    const seen = new Set();
+    for (const row of homeData?.rows || []) {
+      for (const item of row.items || []) {
+        const key = `${item.media}:${item.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(item);
+        if (out.length >= 18) return out;
+      }
+    }
+    return out;
+  }, [homeData]);
+
   const handleNavigate = (nextTab) => {
-    setSearchQuery('');
+    if (nextTab === 'search' && tab === 'search') {
+      searchInputRef.current?.focus();
+      return;
+    }
+    if (nextTab !== 'search') {
+      setSearchQuery('');
+    }
     setTab(nextTab);
     setSelectedGenre('');
     setSelectedYear('');
     setSortBy('popularity.desc');
     setPage(1);
+    setNewPopularPage(1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -251,6 +370,7 @@ export default function App() {
     setSelectedYear('');
     setSortBy(link.sort || 'popularity.desc');
     setPage(1);
+    setNewPopularPage(1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -272,6 +392,20 @@ export default function App() {
     });
   };
 
+  const handlePlayFromClip = (clip) => {
+    setPlayerSession({
+      media: clip.media,
+      tmdb_id: clip.tmdb_id || clip.id,
+      title: clip.title,
+      poster_path: clip.poster_path,
+      backdrop_path: clip.backdrop_path,
+      season: 1,
+      episode: 1,
+      lang: defaultLang,
+      startAt: 0,
+    });
+  };
+
   const hero = spotlights[spotlightIdx] || homeData?.hero;
   const heroLogo = hero?.logo_path && !failedLogos[hero.logo_path] ? hero.logo_path : '';
   const heroMobileBg = hero?.hero_poster_path || hero?.poster_path || hero?.backdrop_path || '';
@@ -289,12 +423,13 @@ export default function App() {
         setDetailTarget(null);
         return true;
       }
-      if (searchQuery.trim()) {
+      if (tab === 'search' && searchQuery.trim()) {
         setSearchQuery('');
         return true;
       }
       if (tab !== 'home') {
         setTab('home');
+        setSearchQuery('');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return true;
       }
@@ -306,49 +441,114 @@ export default function App() {
   }, [playerSession, detailTarget, searchQuery, tab, refreshLibrary]);
 
   return (
-    <div className="alden-shell">
-      <Navbar
-        activeTab={tab}
-        onNavigate={handleNavigate}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-      />
+    <div className="alden-shell has-bottom-nav">
+      <Navbar activeTab={tab} onNavigate={handleNavigate} />
 
       <main className="alden-main">
-        {searchQuery.trim() ? (
-          <div className="page-pad">
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">Resultados para “{searchQuery.trim()}”</h1>
-                <p className="page-subtitle">
-                  {searching
-                    ? 'Buscando en el catálogo…'
-                    : `${searchResults.length} títulos encontrados`}
-                </p>
-              </div>
+        {tab === 'search' ? (
+          <div className="page-pad search-page">
+            <div className="search-page-bar" role="search">
+              <Search size={18} className="search-page-icon" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                id="alden-search-input"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && searchQuery) {
+                    setSearchQuery('');
+                  }
+                }}
+                placeholder="Buscar películas, series, anime o dramas..."
+                aria-label="Buscar películas, series, anime o dramas"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="search-page-clear"
+                  onClick={() => {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="Limpiar búsqueda"
+                >
+                  <X size={16} />
+                </button>
+              )}
             </div>
-            {searching ? (
-              <div style={{ padding: 64, display: 'flex', justifyContent: 'center' }}>
-                <div className="spinner" />
-              </div>
-            ) : searchResults.length === 0 ? (
-              <div className="empty-state">
-                {homeData?.tmdb_configured === false
-                  ? 'Configura TMDB_API_KEY en tu archivo .env para habilitar la búsqueda.'
-                  : 'No encontramos coincidencias para esa búsqueda.'}
-              </div>
+
+            {searchQuery.trim() ? (
+              <>
+                <div className="page-header" style={{ marginBottom: 16 }}>
+                  <div>
+                    <h1 className="page-title">Resultados para “{searchQuery.trim()}”</h1>
+                    <p className="page-subtitle">
+                      {searching
+                        ? 'Buscando en el catálogo…'
+                        : `${searchResults.length} títulos encontrados`}
+                    </p>
+                  </div>
+                </div>
+                {searching ? (
+                  <div style={{ padding: 64, display: 'flex', justifyContent: 'center' }}>
+                    <div className="spinner" />
+                  </div>
+                ) : searchResults.length === 0 ? (
+                  <div className="empty-state">
+                    {homeData?.tmdb_configured === false
+                      ? 'Configura TMDB_API_KEY en tu archivo .env para habilitar la búsqueda.'
+                      : 'No encontramos coincidencias para esa búsqueda.'}
+                  </div>
+                ) : (
+                  <div className="poster-grid">
+                    {searchResults.map((item) => (
+                      <PosterCard
+                        key={`${item.media}-${item.id}`}
+                        item={item}
+                        onOpen={(t) => setDetailTarget(t)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
             ) : (
-              <div className="poster-grid">
-                {searchResults.map((item) => (
-                  <PosterCard
-                    key={`${item.media}-${item.id}`}
-                    item={item}
-                    onOpen={(t) => setDetailTarget(t)}
-                  />
-                ))}
-              </div>
+              <section>
+                <div className="page-header" style={{ marginBottom: 16 }}>
+                  <div>
+                    <h1 className="page-title">Tendencias ahora</h1>
+                    <p className="page-subtitle">
+                      Escribe un título arriba o explora lo más visto hoy.
+                    </p>
+                  </div>
+                </div>
+                {suggestedItems.length === 0 ? (
+                  <div className="empty-state">
+                    {homeData?.tmdb_configured === false
+                      ? 'Configura TMDB_API_KEY en tu archivo .env para buscar en el catálogo.'
+                      : 'Escribe arriba para buscar películas, series o anime.'}
+                  </div>
+                ) : (
+                  <div className="poster-grid">
+                    {suggestedItems.map((item) => (
+                      <PosterCard
+                        key={`sug-${item.media}-${item.id}`}
+                        item={item}
+                        onOpen={(t) => setDetailTarget(t)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
             )}
           </div>
+        ) : tab === 'clips' ? (
+          <ClipsView
+            library={library}
+            onOpenTitle={(t) => setDetailTarget(t)}
+            onPlayTitle={handlePlayFromClip}
+            onLibraryChange={refreshLibrary}
+          />
         ) : tab === 'home' ? (
           loadingHome ? (
             <div style={{ padding: 180, display: 'flex', justifyContent: 'center' }}>
@@ -507,8 +707,84 @@ export default function App() {
               </div>
             </>
           )
+        ) : tab === 'new_popular' ? (
+          <div className="page-pad has-top-pills">
+            <div className="page-header">
+              <div>
+                <h1 className="page-title">Nuevo y popular</h1>
+                <p className="page-subtitle">
+                  Tendencias de la semana, estrenos recientes, series en emisión y próximos lanzamientos.
+                </p>
+              </div>
+            </div>
+
+            {loadingNewPopular ? (
+              <div style={{ padding: 64, display: 'flex', justifyContent: 'center' }}>
+                <div className="spinner" />
+              </div>
+            ) : newPopularData.tmdb_configured === false ? (
+              <div className="empty-state">
+                Configura <code>TMDB_API_KEY</code> en <code>.env</code> para explorar los estrenos.
+              </div>
+            ) : newPopularPage === 1 && newPopularData.rows?.length > 0 ? (
+              <div className="rows-wrap is-embedded">
+                {newPopularData.rows.map((row) => (
+                  <CatalogRow
+                    key={row.id}
+                    row={row}
+                    onOpen={(t) => setDetailTarget(t)}
+                    onOpenLink={handleOpenRowLink}
+                  />
+                ))}
+              </div>
+            ) : newPopularData.results?.length === 0 ? (
+              <div className="empty-state">No se encontraron estrenos en esta página.</div>
+            ) : (
+              <div className="poster-grid">
+                {newPopularData.results.map((item) => (
+                  <PosterCard
+                    key={`np-${item.media}-${item.id}`}
+                    item={item}
+                    onOpen={(t) => setDetailTarget(t)}
+                  />
+                ))}
+              </div>
+            )}
+
+            {!loadingNewPopular && newPopularData.total_pages > 1 && (
+              <div className="pagination">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={newPopularPage <= 1}
+                  onClick={() => {
+                    setNewPopularPage((p) => Math.max(1, p - 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                >
+                  <ChevronLeft size={16} />
+                  Anterior
+                </button>
+                <span style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
+                  Página {newPopularPage} de {newPopularData.total_pages}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={newPopularPage >= newPopularData.total_pages}
+                  onClick={() => {
+                    setNewPopularPage((p) => Math.min(newPopularData.total_pages, p + 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                >
+                  Siguiente
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            )}
+          </div>
         ) : ['movie', 'tv', 'anime', 'asia'].includes(tab) ? (
-          <div className="page-pad">
+          <div className={`page-pad ${['movie', 'tv', 'anime', 'asia'].includes(tab) ? 'has-top-pills' : ''}`}>
             <div className="page-header">
               <div>
                 <h1 className="page-title">
@@ -678,11 +954,12 @@ export default function App() {
           </div>
         ) : tab === 'live' ? (
           <LiveTVView onPlayChannel={handlePlayChannel} />
-        ) : tab === 'library' ? (
+        ) : tab === 'profile' || tab === 'library' ? (
           <LibraryView
             library={library}
             onOpenTitle={(t) => setDetailTarget(t)}
             onClearHistory={handleClearHistory}
+            onNavigate={handleNavigate}
           />
         ) : (
           <SettingsView
@@ -701,6 +978,8 @@ export default function App() {
         </span>
       </footer>
 
+      <BottomNav activeTab={tab} onNavigate={handleNavigate} />
+
       {detailTarget && (
         <DetailModal
           target={detailTarget}
@@ -709,6 +988,7 @@ export default function App() {
           onClose={() => setDetailTarget(null)}
           onSelectTitle={(next) => setDetailTarget(next)}
           onWatchlistChange={refreshLibrary}
+          onLikesChange={refreshLibrary}
           onPlay={(session) => {
             setDetailTarget(null);
             setPlayerSession(session);
