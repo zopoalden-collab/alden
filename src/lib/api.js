@@ -24,6 +24,13 @@ async function request(url, options = {}) {
 export const api = {
   health: () => request('/api/health'),
   home: () => request('/api/home'),
+  newPopular: (page = 1) =>
+    request(`/api/new-popular?page=${encodeURIComponent(page)}`),
+  clips: (page = 1, media = '') => {
+    const qs = new URLSearchParams({ page: String(page) });
+    if (media) qs.set('media', media);
+    return request(`/api/clips?${qs.toString()}`);
+  },
   genres: (media = 'movie') => request(`/api/genres?media=${encodeURIComponent(media)}`),
   discover: ({
     media = 'movie',
@@ -82,6 +89,12 @@ export const api = {
   library: () => request('/api/library'),
   toggleWatchlist: (item) =>
     request('/api/library/watchlist', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(item),
+    }),
+  toggleLike: (item) =>
+    request('/api/library/likes', {
       method: 'POST',
       headers: JSON_HEADERS,
       body: JSON.stringify(item),
