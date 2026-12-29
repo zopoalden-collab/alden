@@ -6,6 +6,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from alden.catalogs import is_valid_catalog_id
 from alden.config import ensure_data_dir, get_db_path
 
 _LOCK = threading.Lock()
@@ -88,7 +89,7 @@ def toggle_watchlist(item: Dict[str, Any]) -> Dict[str, Any]:
     init_db()
     media = "tv" if str(item.get("media", "")).lower() in ("tv", "serie", "series", "anime") else "movie"
     tmdb_id = str(item.get("tmdb_id") or item.get("id") or "").strip()
-    if not tmdb_id.isdigit():
+    if not is_valid_catalog_id(tmdb_id):
         raise ValueError("invalid_tmdb_id")
     action = str(item.get("action") or "toggle").lower()
 
@@ -130,7 +131,7 @@ def save_progress(item: Dict[str, Any]) -> Dict[str, Any]:
     init_db()
     media = "tv" if str(item.get("media", "")).lower() in ("tv", "serie", "series", "anime") else "movie"
     tmdb_id = str(item.get("tmdb_id") or item.get("id") or "").strip()
-    if not tmdb_id.isdigit():
+    if not is_valid_catalog_id(tmdb_id):
         raise ValueError("invalid_tmdb_id")
     season = max(0, int(item.get("season") or 0)) if media == "tv" else 0
     episode = max(0, int(item.get("episode") or 0)) if media == "tv" else 0
