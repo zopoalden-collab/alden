@@ -200,7 +200,6 @@ export default function App() {
     }
   }, [tab]);
 
-  // Rotación suave del hero spotlight
   const spotlights = homeData?.spotlight || [];
   useEffect(() => {
     if (spotlights.length <= 1 || tab !== 'home') return;
@@ -210,7 +209,6 @@ export default function App() {
     return () => clearInterval(id);
   }, [spotlights.length, tab]);
 
-  // Búsqueda con debounce en la pestaña Buscar
   useEffect(() => {
     const q = searchQuery.trim();
     if (!q) {
@@ -239,7 +237,6 @@ export default function App() {
     };
   }, [searchQuery]);
 
-  // Carga de Nuevo y popular
   useEffect(() => {
     if (tab !== 'new_popular') return;
     let alive = true;
@@ -276,7 +273,6 @@ export default function App() {
     };
   }, [tab, newPopularPage]);
 
-  // Carga de géneros y discover para Películas, Series, Anime y Asia (K-Drama / C-Drama)
   useEffect(() => {
     if (!['movie', 'tv', 'anime', 'asia'].includes(tab)) return;
     let alive = true;
@@ -580,7 +576,4 @@ export default function App() {
                     ) : (
                       <h1 className="hero-title">{hero.title}</h1>
                     )}
-
-                    {hero.genres?.length > 0 ? (
-                      <div class
 
