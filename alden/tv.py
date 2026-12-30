@@ -1,83 +1,183 @@
 """Agregador de canales de TV en vivo usando los proveedores MIT de streams/."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+import logging
+from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlparse
 
 from streams import pluto_tv, tvenvivo, tvplus_provider
+
+logger = logging.getLogger(__name__)
+
+MAX_CHANNELS = 400
+
+
+def _extract_payload(snap: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(snap, dict):
+        return snap
+    if isinstance(snap, (tuple, list)) and len(snap) >= 2 and isinstance(snap[1], dict):
+        return snap[1]
+    return None
+
+
+def _is_http_url(raw: Any) -> bool:
+    if not isinstance(raw, str):
+        return False
+    value = raw.strip()
+    if not value:
+        return False
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def _is_allowed_pluto_url(raw: str) -> bool:
+    try:
+        parsed = urlparse(raw.strip())
+    except ValueError:
+        return False
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    host = parsed.hostname.lower().rstrip(".")
+    return host == "pluto.tv" or host.endswith(".pluto.tv")
+
+
+def _iter_pluto_items(payload: Dict[str, Any]) -> List[Tuple[str, Dict[str, Any]]]:
+    items: List[Tuple[str, Dict[str, Any]]] = []
+    for cat in payload.get("categories") or payload.get("groups") or []:
+        if not isinstance(cat, dict):
+            continue
+        cat_label = str(cat.get("label") or cat.get("name") or "General").strip() or "General"
+        for ch in cat.get("channels") or []:
+            if isinstance(ch, dict):
+                items.append((cat_label, ch))
+    for ch in payload.get("channels") or []:
+        if isinstance(ch, dict):
+            group = str(ch.get("group") or ch.get("category") or "General").strip() or "General"
+            items.append((group, ch))
+    return items
 
 
 def list_channels(force_refresh: bool = False) -> Dict[str, Any]:
     """Devuelve canales públicos de Pluto TV, TVEnVivo y TV Plus."""
-    pluto_tv.refresh_catalog()
     channels: List[Dict[str, Any]] = []
+    seen: Set[Tuple[str, str]] = set()
+    errors: List[str] = []
 
-    snap = pluto_tv.catalog_snapshot()
-    if snap:
-        _, payload = snap
-        for cat in payload.get("categories") or payload.get("groups") or []:
-            cat_label = cat.get("label") or cat.get("name") or "General"
-            for ch in cat.get("channels") or []:
-                channels.append(
-                    {
-                        "id": ch.get("id") or ch.get("slug") or "",
-                        "source": "pluto",
-                        "name": ch.get("name") or "Canal",
-                        "logo": ch.get("logo") or "",
-                        "group": cat_label,
-                        "country": ch.get("country") or "",
-                        "url": ch.get("url") or "",
-                    }
-                )
+    def add_channel(entry: Dict[str, Any]) -> None:
+        key = (entry["source"], entry["id"])
+        if not entry["id"] or key in seen:
+            return
+        seen.add(key)
+        channels.append(entry)
 
+    pluto_enabled = False
     try:
-        tve_snap = tvenvivo.catalog_snapshot()
-        tve_data = tve_snap[1] if tve_snap else (tvenvivo.catalog() if force_refresh else {})
-        for ch in (tve_data or {}).get("channels") or []:
-            slug = ch.get("slug") or ch.get("id") or ""
-            if slug:
-                channels.append(
-                    {
-                        "id": slug,
-                        "source": "tvenvivo",
-                        "name": ch.get("name") or slug,
-                        "logo": ch.get("logo") or "",
-                        "group": ch.get("group") or "TV en vivo",
-                        "country": ch.get("country") or "",
-                    }
-                )
-    except Exception:
-        pass
+        pluto_enabled = bool(pluto_tv.enabled())
+    except Exception as exc:
+        logger.warning("Pluto TV enabled check failed: %s", exc)
 
-    try:
-        tvp = tvplus_provider.catalog_snapshot()
-        if not tvp and force_refresh:
-            tvplus_provider.refresh_catalog()
-            tvp = tvplus_provider.catalog_snapshot()
-        if tvp and isinstance(tvp, dict):
-            for ch in tvp.get("channels") or []:
-                slug = ch.get("slug") or ch.get("id") or ""
-                if slug:
-                    channels.append(
+    if pluto_enabled:
+        try:
+            pluto_tv.refresh_catalog()
+            pluto_payload = _extract_payload(pluto_tv.catalog_snapshot())
+            if pluto_payload:
+                for cat_label, ch in _iter_pluto_items(pluto_payload):
+                    cid = str(ch.get("id") or ch.get("slug") or "").strip()
+                    if not cid:
+                        continue
+                    add_channel(
                         {
-                            "id": slug,
-                            "source": "tvplus",
-                            "name": ch.get("name") or slug,
-                            "logo": ch.get("logo") or "",
-                            "group": ch.get("group") or "TV Plus",
-                            "country": ch.get("country") or "",
+                            "id": cid,
+                            "source": "pluto",
+                            "name": str(ch.get("name") or "Canal").strip() or "Canal",
+                            "logo": str(ch.get("logo") or "").strip(),
+                            "group": cat_label,
+                            "country": str(ch.get("country") or "").strip(),
+                            "url": str(ch.get("url") or "").strip(),
                         }
                     )
-    except Exception:
-        pass
+        except Exception as exc:
+            logger.warning("Pluto TV catalog failed: %s", exc)
+            errors.append("pluto")
 
-    groups = sorted({c["group"] for c in channels if c.get("group")})
-    return {
+    try:
+        tve_payload = _extract_payload(tvenvivo.catalog_snapshot())
+        if force_refresh:
+            refreshed = _extract_payload(tvenvivo.catalog())
+            if refreshed and (refreshed.get("channels") or not tve_payload):
+                tve_payload = refreshed
+        for ch in (tve_payload or {}).get("channels") or []:
+            if not isinstance(ch, dict):
+                continue
+            slug = str(ch.get("slug") or ch.get("id") or "").strip()
+            if not slug:
+                continue
+            add_channel(
+                {
+                    "id": slug,
+                    "source": "tvenvivo",
+                    "name": str(ch.get("name") or slug).strip() or slug,
+                    "logo": str(ch.get("logo") or "").strip(),
+                    "group": str(ch.get("group") or "TV en vivo").strip() or "TV en vivo",
+                    "country": str(ch.get("country") or "").strip(),
+                }
+            )
+    except Exception as exc:
+        logger.warning("TVEnVivo catalog failed: %s", exc)
+        errors.append("tvenvivo")
+
+    try:
+        tvp_payload = _extract_payload(tvplus_provider.catalog_snapshot())
+        if force_refresh:
+            tvplus_provider.refresh_catalog()
+            refreshed = _extract_payload(tvplus_provider.catalog_snapshot())
+            if refreshed and (refreshed.get("channels") or not tvp_payload):
+                tvp_payload = refreshed
+        for ch in (tvp_payload or {}).get("channels") or []:
+            if not isinstance(ch, dict):
+                continue
+            slug = str(ch.get("slug") or ch.get("id") or "").strip()
+            if not slug:
+                continue
+            add_channel(
+                {
+                    "id": slug,
+                    "source": "tvplus",
+                    "name": str(ch.get("name") or slug).strip() or slug,
+                    "logo": str(ch.get("logo") or "").strip(),
+                    "group": str(ch.get("group") or "TV Plus").strip() or "TV Plus",
+                    "country": str(ch.get("country") or "").strip(),
+                }
+            )
+    except Exception as exc:
+        logger.warning("TV Plus catalog failed: %s", exc)
+        errors.append("tvplus")
+
+    visible = channels[:MAX_CHANNELS]
+    groups = sorted({c["group"] for c in visible if c.get("group")})
+    source_counts: Dict[str, int] = {}
+    for ch in visible:
+        src = ch["source"]
+        source_counts[src] = source_counts.get(src, 0) + 1
+
+    result: Dict[str, Any] = {
         "ok": True,
-        "count": len(channels),
+        "count": len(visible),
+        "total_count": len(channels),
+        "truncated": len(channels) > MAX_CHANNELS,
         "groups": groups,
-        "channels": channels[:400],
-        "loading": len(channels) == 0 and pluto_tv.enabled(),
+        "channels": visible,
+        "sources": source_counts,
+        "loading": len(visible) == 0 and pluto_enabled,
     }
+    if errors:
+        result["errors"] = errors
+    return result
 
 
 def resolve_channel(source: str, channel_id: str) -> Optional[Tuple[str, str]]:
@@ -88,30 +188,58 @@ def resolve_channel(source: str, channel_id: str) -> Optional[Tuple[str, str]]:
         return None
 
     if src == "pluto":
-        if cid.startswith("https://"):
-            return cid, "https://pluto.tv/"
-        snap = pluto_tv.catalog_snapshot()
-        if snap:
-            _, payload = snap
-            all_items = list(payload.get("channels") or [])
-            for grp in payload.get("categories") or payload.get("groups") or []:
-                all_items.extend(grp.get("channels") or [])
-            for ch in all_items:
-                if cid in (ch.get("id"), ch.get("slug")) and ch.get("url"):
-                    url = pluto_tv.stitch_url(ch["url"]) or ch["url"]
-                    return url, "https://pluto.tv/"
+        if cid.startswith(("http://", "https://")):
+            if _is_allowed_pluto_url(cid):
+                return cid, "https://pluto.tv/"
+            return None
+        try:
+            payload = _extract_payload(pluto_tv.catalog_snapshot())
+            if not payload and pluto_tv.enabled():
+                pluto_tv.refresh_catalog()
+                payload = _extract_payload(pluto_tv.catalog_snapshot())
+            if payload:
+                for _, ch in _iter_pluto_items(payload):
+                    if cid in (
+                        str(ch.get("id") or "").strip(),
+                        str(ch.get("slug") or "").strip(),
+                    ):
+                        raw_url = str(ch.get("url") or "").strip()
+                        if not raw_url:
+                            continue
+                        try:
+                            stitched = pluto_tv.stitch_url(raw_url)
+                        except Exception:
+                            stitched = None
+                        final_url = str(stitched or raw_url).strip()
+                        if _is_http_url(final_url):
+                            return final_url, "https://pluto.tv/"
+        except Exception as exc:
+            logger.warning("Pluto TV resolve failed for %s: %s", cid, exc)
         return None
 
     if src == "tvenvivo":
-        res = tvenvivo.resolve(cid)
-        if res and res.get("url"):
-            return res["url"], res.get("referer") or "https://tvenvivo.org/"
+        try:
+            res = tvenvivo.resolve(cid)
+        except Exception as exc:
+            logger.warning("TVEnVivo resolve failed for %s: %s", cid, exc)
+            return None
+        if isinstance(res, dict):
+            url = str(res.get("url") or "").strip()
+            if _is_http_url(url):
+                return url, str(res.get("referer") or "https://tvenvivo.org/").strip()
         return None
 
     if src == "tvplus":
-        res = tvplus_provider.resolve(cid)
-        if isinstance(res, dict) and res.get("url"):
-            return res["url"], res.get("referer") or ""
+        try:
+            res = tvplus_provider.resolve(cid)
+        except Exception as exc:
+            logger.warning("TV Plus resolve failed for %s: %s", cid, exc)
+            return None
+        if isinstance(res, dict):
+            url = str(res.get("url") or "").strip()
+            if _is_http_url(url):
+                return url, str(res.get("referer") or "").strip()
         return None
 
     return None
+
