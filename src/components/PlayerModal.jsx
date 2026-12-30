@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  SkipForward,
   SlidersHorizontal,
   Subtitles,
   Sun,
@@ -22,6 +23,7 @@ import { api } from '../lib/api.js';
 import { getNativeBridge, isTvMode } from '../lib/tvNav.js';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const NEXT_EP_COUNTDOWN_SEC = 7;
 
 function qualityTier(height = 0, width = 0) {
   const isLandscape = width >= height;
@@ -71,6 +73,80 @@ function formatTime(rawSeconds) {
   return `${mins}:${pad(secs)}`;
 }
 
+function getSessionKey(s) {
+  if (!s) return '';
+  if (s.mode === 'live') return `live:${s.tvSource || ''}:${s.tvId || ''}`;
+  return `${s.media || ''}:${s.tmdb_id ?? s.id ?? ''}:${s.season ?? 0}:${s.episode ?? 0}:${s.startAt || 0}`;
+}
+
+function resolveNextEpisode(activeSession) {
+  if (!activeSession || activeSession.mode === 'live' || activeSession.media !== 'tv') {
+    return null;
+  }
+
+  const currentSeason = Number(activeSession.season ?? 1);
+  const currentEpisode = Number(activeSession.episode ?? 1);
+
+  if (activeSession.nextEpisode && activeSession.nextEpisode.episode) {
+    const ne = activeSession.nextEpisode;
+    const ns = Number(ne.season ?? currentSeason);
+    const num = Number(ne.episode);
+    const epName = ne.name || '';
+    const epTitle = ne.episode_title || (epName ? `T${ns}:E${num} · ${epName}` : `T${ns}:E${num}`);
+    return {
+      ...activeSession,
+      season: ns,
+      episode: num,
+      episode_title: epTitle,
+      still_path: ne.still_path || '',
+      startAt: 0,
+      nextEpisode: ne.nextEpisode || null,
+    };
+  }
+
+  const list = Array.isArray(activeSession.episodes) ? activeSession.episodes : [];
+  if (list.length > 0) {
+    const sorted = [...list].sort(
+      (a, b) => Number(a.episode_number || 0) - Number(b.episode_number || 0)
+    );
+    const next = sorted.find((ep) => Number(ep.episode_number || 0) > currentEpisode);
+    if (next) {
+      const ns = Number(next.season_number ?? currentSeason);
+      const num = Number(next.episode_number);
+      const epTitle = next.name ? `T${ns}:E${num} · ${next.name}` : `T${ns}:E${num}`;
+      return {
+        ...activeSession,
+        season: ns,
+        episode: num,
+        episode_title: epTitle,
+        still_path: next.still_path || '',
+        startAt: 0,
+        nextEpisode: null,
+      };
+    }
+  }
+
+  if (activeSession.nextSeasonFirstEpisode && activeSession.nextSeasonFirstEpisode.episode) {
+    const nf = activeSession.nextSeasonFirstEpisode;
+    const ns = Number(nf.season ?? currentSeason + 1);
+    const num = Number(nf.episode || 1);
+    const epTitle = nf.episode_title || (nf.name ? `T${ns}:E${num} · ${nf.name}` : `T${ns}:E${num}`);
+    return {
+      ...activeSession,
+      season: ns,
+      episode: num,
+      episode_title: epTitle,
+      still_path: nf.still_path || '',
+      episodes: Array.isArray(nf.episodes) ? nf.episodes : [],
+      startAt: 0,
+      nextEpisode: null,
+      nextSeasonFirstEpisode: null,
+    };
+  }
+
+  return null;
+}
+
 function SkipIcon({ direction = 'back' }) {
   const isForward = direction === 'forward';
   return (
@@ -113,15 +189,28 @@ function SkipIcon({ direction = 'back' }) {
   );
 }
 
-export default function PlayerModal({ session, languages, onClose, onProgressSaved }) {
+export default function PlayerModal({
+  session,
+  languages,
+  onClose,
+  onProgressSaved,
+  onPlayNext,
+}) {
   const stageRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const playBtnRef = useRef(null);
+  const nextPlayBtnRef = useRef(null);
   const scrubberRef = useRef(null);
   const brightnessTrackRef = useRef(null);
 
+  const [activeSession, setActiveSession] = useState(session);
+  const lastSessionKeyRef = useRef(getSessionKey(session));
+  const streamReqIdRef = useRef(0);
+
   const lastSavedRef = useRef(0);
+  const lastSavedPosRef = useRef(-1);
+  const latestProgressRef = useRef(null);
   const resumeTimeRef = useRef(Number(session.startAt || 0));
   const hudTimerRef = useRef(null);
   const hideControlsTimerRef = useRef(null);
@@ -164,14 +253,51 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
   const [selectedQuality, setSelectedQuality] = useState(-1);
   const [activeTier, setActiveTier] = useState(0);
 
-  const isLive = session.mode === 'live';
-  const sessionMedia = session.media;
-  const sessionTmdbId = session.tmdb_id;
-  const sessionSeason = session.season || 1;
-  const sessionEpisode = session.episode || 1;
-  const sessionImdbId = session.imdb_id || '';
-  const sessionTvSource = session.tvSource;
-  const sessionTvId = session.tvId;
+  const [nextCountdown, setNextCountdown] = useState(null);
+  const [autoNextCancelled, setAutoNextCancelled] = useState(false);
+
+  const playbackRateRef = useRef(playbackRate);
+  const isMutedRef = useRef(isMuted);
+
+  useEffect(() => {
+    playbackRateRef.current = playbackRate;
+    if (videoRef.current) {
+      videoRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate]);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+    if (videoRef.current) {
+      videoRef.current.muted = isMuted;
+    }
+  }, [isMuted]);
+
+  const incomingKey = getSessionKey(session);
+  useEffect(() => {
+    if (!session || incomingKey === lastSessionKeyRef.current) return;
+    lastSessionKeyRef.current = incomingKey;
+    setActiveSession(session);
+    setLang(session.lang || 'es-MX');
+    setExcluded([]);
+    setNextCountdown(null);
+    setAutoNextCancelled(false);
+    resumeTimeRef.current = Number(session.startAt || 0);
+    lastSavedRef.current = 0;
+    lastSavedPosRef.current = -1;
+    latestProgressRef.current = null;
+  }, [incomingKey, session]);
+
+  const isLive = activeSession.mode === 'live';
+  const sessionMedia = activeSession.media;
+  const sessionTmdbId = activeSession.tmdb_id;
+  const sessionSeason = activeSession.season ?? 1;
+  const sessionEpisode = activeSession.episode ?? 1;
+  const sessionImdbId = activeSession.imdb_id || '';
+  const sessionTvSource = activeSession.tvSource;
+  const sessionTvId = activeSession.tvId;
+
+  const nextEpisode = useMemo(() => resolveNextEpisode(activeSession), [activeSession]);
 
   const showHud = useCallback((text) => {
     setHudText(text);
@@ -241,6 +367,33 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
     }
   }, []);
 
+  const buildProgressPayload = useCallback(
+    (pos, dur) => ({
+      media: sessionMedia,
+      tmdb_id: sessionTmdbId,
+      season: activeSession.season ?? 0,
+      episode: activeSession.episode ?? 0,
+      title: activeSession.title,
+      episode_title: activeSession.episode_title || '',
+      poster_path: activeSession.poster_path || '',
+      backdrop_path: activeSession.backdrop_path || '',
+      lang,
+      position: pos,
+      duration: dur,
+    }),
+    [
+      activeSession.backdrop_path,
+      activeSession.episode,
+      activeSession.episode_title,
+      activeSession.poster_path,
+      activeSession.season,
+      activeSession.title,
+      lang,
+      sessionMedia,
+      sessionTmdbId,
+    ]
+  );
+
   const persistProgress = useCallback(
     (force = false) => {
       if (isLive || !videoRef.current) return;
@@ -249,37 +402,17 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
       const pos = videoRef.current.currentTime || 0;
       const dur = videoRef.current.duration || 0;
       if (pos < 5 || !dur) return;
+      if (force && Math.abs(pos - lastSavedPosRef.current) < 0.5) return;
       lastSavedRef.current = now;
+      lastSavedPosRef.current = pos;
+      const payload = buildProgressPayload(pos, dur);
+      latestProgressRef.current = { pos, payload };
       api
-        .saveProgress({
-          media: sessionMedia,
-          tmdb_id: sessionTmdbId,
-          season: session.season || 0,
-          episode: session.episode || 0,
-          title: session.title,
-          episode_title: session.episode_title || '',
-          poster_path: session.poster_path || '',
-          backdrop_path: session.backdrop_path || '',
-          lang,
-          position: pos,
-          duration: dur,
-        })
+        .saveProgress(payload)
         .then(() => onProgressSaved?.())
         .catch(() => {});
     },
-    [
-      isLive,
-      lang,
-      onProgressSaved,
-      session.backdrop_path,
-      session.episode,
-      session.episode_title,
-      session.poster_path,
-      session.season,
-      session.title,
-      sessionMedia,
-      sessionTmdbId,
-    ]
+    [buildProgressPayload, isLive, onProgressSaved]
   );
 
   const handleClose = useCallback(() => {
@@ -294,8 +427,46 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
     }
   }, [isLive]);
 
+  const handlePlayNext = useCallback(() => {
+    if (!nextEpisode) return;
+    persistProgress(true);
+    setNextCountdown(null);
+    setAutoNextCancelled(false);
+    setOpenSheet('');
+    setExcluded([]);
+    resumeTimeRef.current = 0;
+    lastSavedRef.current = 0;
+    lastSavedPosRef.current = -1;
+    latestProgressRef.current = null;
+    const nextWithLang = { ...nextEpisode, lang, startAt: 0 };
+    lastSessionKeyRef.current = getSessionKey(nextWithLang);
+    setActiveSession(nextWithLang);
+    onPlayNext?.(nextWithLang);
+  }, [lang, nextEpisode, onPlayNext, persistProgress]);
+
+  useEffect(() => {
+    if (nextCountdown === null) return;
+    if (nextCountdown <= 0) {
+      handlePlayNext();
+      return;
+    }
+    const timer = setTimeout(() => {
+      setNextCountdown((c) => (c === null ? null : c - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [handlePlayNext, nextCountdown]);
+
+  useEffect(() => {
+    if (nextCountdown !== null && isTvMode()) {
+      setTimeout(() => {
+        nextPlayBtnRef.current?.focus({ preventScroll: true });
+      }, 60);
+    }
+  }, [nextCountdown]);
+
   const loadStream = useCallback(
     async (reqLang, nextExclude = [], fresh = false) => {
+      const reqId = ++streamReqIdRef.current;
       setLoading(true);
       setBuffering(false);
       setError('');
@@ -310,11 +481,13 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
       setDuration(0);
       setBufferedEnd(0);
       setIsPlaying(false);
+      setNextCountdown(null);
       destroyHls();
 
       try {
         if (isLive) {
           const res = await api.tvResolve(sessionTvSource, sessionTvId);
+          if (reqId !== streamReqIdRef.current) return;
           if (!res.ok || !res.url) {
             throw new Error('Este canal no está disponible en este momento.');
           }
@@ -333,6 +506,7 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
           fresh,
           exclude: nextExclude,
         });
+        if (reqId !== streamReqIdRef.current) return;
 
         setProvider(res.provider || '');
         setEmbeds(res.embeds || []);
@@ -342,9 +516,12 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
           setError(res.message || 'No se encontraron fuentes directas para este idioma.');
         }
       } catch (err) {
+        if (reqId !== streamReqIdRef.current) return;
         setError(err.message || 'Error al buscar fuentes de video.');
       } finally {
-        setLoading(false);
+        if (reqId === streamReqIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [
@@ -365,7 +542,10 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
   }, [lang, loadStream]);
 
   useEffect(() => {
+    setSubsList([]);
+    setActiveSubUrl('');
     if (isLive) return;
+    let alive = true;
     api
       .subs({
         tmdbId: sessionTmdbId,
@@ -376,11 +556,14 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
         langs: 'es,en',
       })
       .then((res) => {
-        if (res?.ok && Array.isArray(res.subs)) {
+        if (alive && res?.ok && Array.isArray(res.subs)) {
           setSubsList(res.subs.slice(0, 12));
         }
       })
       .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, [isLive, sessionEpisode, sessionImdbId, sessionMedia, sessionSeason, sessionTmdbId]);
 
   useEffect(() => {
@@ -423,8 +606,8 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
         }
         resumeTimeRef.current = 0;
       }
-      video.playbackRate = playbackRate;
-      video.muted = isMuted;
+      video.playbackRate = playbackRateRef.current;
+      video.muted = isMutedRef.current;
     };
 
     let onMeta = null;
@@ -496,20 +679,14 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
       if (onMeta) video.removeEventListener('loadedmetadata', onMeta);
       if (onErr) video.removeEventListener('error', onErr);
       destroyHls();
+      try {
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        /* noop */
+      }
     };
   }, [activeIdx, destroyHls, isLive, rememberCurrentTime, sources, syncVideoQuality, useEmbed]);
-
-  useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.playbackRate = playbackRate;
-    }
-  }, [playbackRate]);
-
-  useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.muted = isMuted;
-    }
-  }, [isMuted]);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -521,6 +698,13 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
       /* noop */
     }
     return () => {
+      if (!isLive && latestProgressRef.current) {
+        const { pos, payload } = latestProgressRef.current;
+        if (pos >= 5 && payload?.duration > 0 && Math.abs(pos - lastSavedPosRef.current) > 1.5) {
+          lastSavedPosRef.current = pos;
+          api.saveProgress(payload).catch(() => {});
+        }
+      }
       document.body.style.overflow = prevOverflow;
       clearHideTimer();
       if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
@@ -533,7 +717,7 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
         /* noop */
       }
     };
-  }, [clearHideTimer]);
+  }, [clearHideTimer, isLive]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -636,6 +820,12 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        if (nextCountdown !== null) {
+          setAutoNextCancelled(true);
+          setNextCountdown(null);
+          revealControls();
+          return;
+        }
         if (openSheet) {
           setOpenSheet('');
           revealControls();
@@ -683,8 +873,19 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleClose, handleMediaAction, isLive, loading, locked, openSheet, revealControls, showHud, toggleFullscreen, useEmbed]);
-
+  }, [
+    handleClose,
+    handleMediaAction,
+    isLive,
+    loading,
+    locked,
+    nextCountdown,
+    openSheet,
+    revealControls,
+    showHud,
+    toggleFullscreen,
+    useEmbed,
+  ]);
   const handleStageTap = (e) => {
     if (openSheet) {
       setOpenSheet('');
@@ -798,11 +999,16 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
+    const pos = video.currentTime || 0;
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
     if (scrubTime === null) {
-      setCurrentTime(video.currentTime || 0);
+      setCurrentTime(pos);
     }
-    if (Number.isFinite(video.duration) && video.duration > 0) {
-      setDuration(video.duration);
+    if (dur > 0) {
+      setDuration(dur);
+      if (!isLive && pos >= 5) {
+        latestProgressRef.current = { pos, payload: buildProgressPayload(pos, dur) };
+      }
     }
     if (video.buffered?.length) {
       try {
@@ -880,7 +1086,7 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
           src={embeds[0]}
           allowFullScreen
           allow="autoplay; fullscreen; encrypted-media"
-          title={session.title}
+          title={activeSession.title}
         />
       ) : (
         <video
@@ -901,6 +1107,7 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
           onPlay={() => {
             setIsPlaying(true);
             setBuffering(false);
+            setNextCountdown(null);
           }}
           onPlaying={() => {
             setIsPlaying(true);
@@ -916,6 +1123,9 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
             setIsPlaying(false);
             setControlsVisible(true);
             persistProgress(true);
+            if (nextEpisode && !autoNextCancelled) {
+              setNextCountdown(NEXT_EP_COUNTDOWN_SEC);
+            }
           }}
         >
           {activeSubUrl && (
@@ -958,6 +1168,16 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
             <ArrowLeft size={20} />
           </button>
           <div className="nf-embed-actions">
+            {nextEpisode && (
+              <button
+                type="button"
+                className="nf-embed-pill-btn"
+                onClick={handlePlayNext}
+              >
+                <SkipForward size={15} />
+                <span>Siguiente</span>
+              </button>
+            )}
             <button
               type="button"
               className="nf-embed-pill-btn"
@@ -995,10 +1215,10 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
             </button>
 
             <div className="nf-title-group">
-              <div className="nf-title">{session.title}</div>
+              <div className="nf-title">{activeSession.title}</div>
               <div className="nf-subtitle">
                 {isLive && <span className="nf-live-pill">EN VIVO</span>}
-                {session.episode_title || (isLive ? 'Transmisión en directo' : '')}
+                {activeSession.episode_title || (isLive ? 'Transmisión en directo' : '')}
                 {provider ? ` · ${provider}` : ''}
               </div>
             </div>
@@ -1129,7 +1349,7 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
             </>
           )}
 
-          {/* Barra inferior: progreso + Velocidad + Audio y servidores */}
+          {/* Barra inferior: progreso + Velocidad + Siguiente + Audio y servidores */}
           <div className="nf-bottom" onClick={(e) => e.stopPropagation()}>
             {!isLive && !loading && !error && (
               <div className="nf-scrubber-row">
@@ -1188,6 +1408,18 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
                 </button>
               )}
 
+              {nextEpisode && (
+                <button
+                  type="button"
+                  className="nf-action-btn"
+                  onClick={handlePlayNext}
+                  aria-label="Siguiente episodio"
+                >
+                  <SkipForward size={18} />
+                  <span>Siguiente</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 className={`nf-action-btn ${openSheet === 'audio' ? 'active' : ''}`}
@@ -1197,6 +1429,108 @@ export default function PlayerModal({ session, languages, onClose, onProgressSav
                 <span>Audio y servidores</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tarjeta flotante de autoplay "Siguiente episodio" */}
+      {nextCountdown !== null && nextEpisode && !loading && !error && (
+        <div
+          role="status"
+          aria-live="polite"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            right: 20,
+            bottom: useEmbed ? 20 : 102,
+            zIndex: 45,
+            width: 'min(330px, calc(100vw - 40px))',
+            background: 'rgba(16, 16, 20, 0.96)',
+            border: '1px solid rgba(255, 255, 255, 0.16)',
+            borderRadius: 14,
+            padding: '14px 16px',
+            boxShadow: '0 14px 36px rgba(0, 0, 0, 0.72)',
+            color: '#fff',
+          }}
+        >
+          <div style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.7)', marginBottom: 4 }}>
+            Siguiente episodio en {nextCountdown}s
+          </div>
+          <div
+            style={{
+              fontSize: '0.96rem',
+              fontWeight: 700,
+              marginBottom: 10,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {nextEpisode.episode_title || `T${nextEpisode.season}:E${nextEpisode.episode}`}
+          </div>
+          <div
+            style={{
+              width: '100%',
+              height: 4,
+              borderRadius: 999,
+              background: 'rgba(255,255,255,0.18)',
+              overflow: 'hidden',
+              marginBottom: 12,
+            }}
+          >
+            <div
+              style={{
+                height: '100%',
+                width: `${Math.min(100, Math.max(0, ((NEXT_EP_COUNTDOWN_SEC - nextCountdown) / NEXT_EP_COUNTDOWN_SEC) * 100))}%`,
+                background: '#e50914',
+                transition: 'width 0.9s linear',
+              }}
+            />
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              ref={nextPlayBtnRef}
+              type="button"
+              onClick={handlePlayNext}
+              style={{
+                flex: 1,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                padding: '8px 12px',
+                borderRadius: 999,
+                border: 'none',
+                background: '#e50914',
+                color: '#fff',
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <Play size={15} fill="currentColor" />
+              <span>Reproducir ahora</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAutoNextCancelled(true);
+                setNextCountdown(null);
+                revealControls();
+              }}
+              style={{
+                padding: '8px 14px',
+                borderRadius: 999,
+                border: '1px solid rgba(255,255,255,0.22)',
+                background: 'rgba(255,255,255,0.08)',
+                color: '#fff',
+                fontSize: '0.85rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Cancelar
+            </button>
           </div>
         </div>
       )}
