@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.UiModeManager;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -35,6 +36,7 @@ import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -53,11 +55,13 @@ import android.widget.Toast;
 
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Locale;
 
 /**
  * Contenedor nativo ligero de Alden para Celulares, Tablets y Android TV.
  * - Usa UN solo WebView a la vez (primero intro roja, luego servidor) para evitar cierres por RAM en TV.
  * - Despierta Render con un ping HTTP ligero en paralelo durante la intro.
+ * - Permite seleccionar imágenes de la galería para foto de perfil y portada.
  * - Mantiene modo inmersivo de pantalla completa en celulares y TV.
  * - Captura errores en pantalla para diagnosticar cierres en TV sin necesitar PC.
  */
@@ -66,6 +70,8 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "alden_prefs";
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_LAST_CRASH = "last_crash";
+
+    private static final int FILE_CHOOSER_REQUEST_CODE = 1001;
 
     private static final long INTRO_DURATION_MS = 7400L;
     private static final long MAX_INTRO_TIMEOUT_MS = 10500L;
@@ -88,6 +94,7 @@ public class MainActivity extends Activity {
     private FrameLayout fullscreenContainer;
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
+    private ValueCallback<Uri[]> filePathCallback;
 
     private FrameLayout splashOverlay;
     private WebView introWebView;
@@ -622,6 +629,7 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        settings.setAllowContentAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
@@ -737,6 +745,66 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public boolean onShowFileChooser(
+                    WebView view,
+                    ValueCallback<Uri[]> callback,
+                    FileChooserParams fileChooserParams
+            ) {
+                if (filePathCallback != null) {
+                    try {
+                        filePathCallback.onReceiveValue(null);
+                    } catch (Throwable ignored) {
+                    }
+                    filePathCallback = null;
+                }
+                filePathCallback = callback;
+
+                boolean wantsImage = false;
+                if (fileChooserParams != null && fileChooserParams.getAcceptTypes() != null) {
+                    for (String type : fileChooserParams.getAcceptTypes()) {
+                        if (type != null && type.toLowerCase(Locale.ROOT).contains("image")) {
+                            wantsImage = true;
+                            break;
+                        }
+                    }
+                }
+
+                Intent intent = null;
+                if (wantsImage) {
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("image/*");
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } else if (fileChooserParams != null) {
+                    try {
+                        intent = fileChooserParams.createIntent();
+                    } catch (Throwable ignored) {
+                        intent = null;
+                    }
+                }
+
+                if (intent == null) {
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+
+                try {
+                    Intent chooser = Intent.createChooser(
+                            intent,
+                            wantsImage ? "Seleccionar imagen" : "Seleccionar archivo"
+                    );
+                    startActivityForResult(chooser, FILE_CHOOSER_REQUEST_CODE);
+                    return true;
+                } catch (Throwable t) {
+                    filePathCallback = null;
+                    Toast.makeText(MainActivity.this, "No se pudo abrir la galería.", Toast.LENGTH_SHORT).show();
+                    return false;
+                }
+            }
+
+            @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
                 if (customView != null) {
                     callback.onCustomViewHidden();
@@ -762,6 +830,37 @@ public class MainActivity extends Activity {
                 exitCustomFullscreen();
             }
         });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == FILE_CHOOSER_REQUEST_CODE) {
+            ValueCallback<Uri[]> callback = filePathCallback;
+            filePathCallback = null;
+            if (callback == null) {
+                super.onActivityResult(requestCode, resultCode, data);
+                return;
+            }
+            Uri[] results = null;
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                ClipData clipData = data.getClipData();
+                if (clipData != null && clipData.getItemCount() > 0) {
+                    int count = clipData.getItemCount();
+                    results = new Uri[count];
+                    for (int i = 0; i < count; i++) {
+                        results[i] = clipData.getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                } else {
+                    results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+                }
+            }
+            callback.onReceiveValue(results);
+            applySystemBarsHidden(true);
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     private void completeIntro() {
@@ -832,6 +931,13 @@ public class MainActivity extends Activity {
     }
 
     private void destroyMainWebView() {
+        if (filePathCallback != null) {
+            try {
+                filePathCallback.onReceiveValue(null);
+            } catch (Throwable ignored) {
+            }
+            filePathCallback = null;
+        }
         if (webView != null) {
             try {
                 webView.removeJavascriptInterface("AldenNative");
@@ -1177,4 +1283,3 @@ public class MainActivity extends Activity {
         }
     }
 }
-
