@@ -1,8 +1,9 @@
-"""Cliente ligero para la API de TMDB con caché en memoria."""
+"""Cliente ligero para la API de TMDB con caché en memoria y pool HTTP."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import datetime
+import hashlib
 import re
 import threading
 import time
@@ -10,6 +11,7 @@ import urllib.parse
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from alden.config import get_tmdb_key
 
@@ -17,14 +19,34 @@ _BASE = "https://api.themoviedb.org/3"
 _IMG = "https://image.tmdb.org/t/p"
 _CACHE: Dict[str, Tuple[float, Any]] = {}
 _CACHE_LOCK = threading.Lock()
+_HOME_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_HOME_CACHE_LOCK = threading.Lock()
+_HOME_FETCH_LOCK = threading.Lock()
+_THREAD_LOCAL = threading.local()
+
 _MAX_CACHE = 600
+_TTL_HOME = 180
 _TTL_SHORT = 300
 _TTL_LONG = 1800
+_REQUEST_TIMEOUT = (4, 10)
+_YT_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 
 _DEMO_NOTICE = (
     "Configura TMDB_API_KEY en tu archivo .env para cargar el catálogo completo "
     "de películas, series y anime desde The Movie Database."
 )
+
+
+def _get_session() -> requests.Session:
+    sess = getattr(_THREAD_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16, max_retries=0)
+        sess.mount("https://", adapter)
+        sess.mount("http://", adapter)
+        sess.headers.update({"Accept": "application/json", "User-Agent": "Alden/1.1"})
+        _THREAD_LOCAL.session = sess
+    return sess
 
 
 def _norm_media(value: str, fallback: str = "movie") -> str:
@@ -34,6 +56,15 @@ def _norm_media(value: str, fallback: str = "movie") -> str:
     if low in ("movie", "pelicula", "peliculas", "film"):
         return "movie"
     return fallback
+
+
+def _format_season_name(season_num: int, raw_name: str = "") -> str:
+    name = (raw_name or "").strip()
+    if season_num == 0:
+        if not name or name.lower() == "specials":
+            return "Especiales / OVAs"
+        return name
+    return name or f"Temporada {season_num}"
 
 
 def _tmdb_get(path: str, params: Optional[Dict[str, Any]] = None, ttl: int = _TTL_SHORT) -> Dict[str, Any]:
@@ -49,28 +80,49 @@ def _tmdb_get(path: str, params: Optional[Dict[str, Any]] = None, ttl: int = _TT
         if hit and hit[0] > now:
             return hit[1]
 
-    headers = {"Accept": "application/json", "User-Agent": "Alden/1.0"}
+    req_headers: Dict[str, str] = {}
     if key.startswith("eyJ"):
-        headers["Authorization"] = f"Bearer {key}"
+        req_headers["Authorization"] = f"Bearer {key}"
     else:
         query["api_key"] = key
 
-    resp = requests.get(f"{_BASE}{path}", headers=headers, params=query, timeout=12)
+    resp = _get_session().get(
+        f"{_BASE}{path}",
+        headers=req_headers,
+        params=query,
+        timeout=_REQUEST_TIMEOUT,
+    )
     resp.raise_for_status()
     data = resp.json()
 
+    now_store = time.monotonic()
     with _CACHE_LOCK:
+        if len(_CACHE) >= _MAX_CACHE:
+            expired = [k for k, (exp, _) in _CACHE.items() if exp <= now_store]
+            for k in expired:
+                _CACHE.pop(k, None)
         if len(_CACHE) >= _MAX_CACHE:
             oldest = sorted(_CACHE.items(), key=lambda kv: kv[1][0])[: max(1, _MAX_CACHE // 5)]
             for k, _ in oldest:
                 _CACHE.pop(k, None)
-        _CACHE[cache_key] = (now + ttl, data)
+        _CACHE[cache_key] = (now_store + ttl, data)
     return data
 
 
 def _safe_tmdb_get(path: str, params: Optional[Dict[str, Any]] = None, ttl: int = _TTL_SHORT) -> Dict[str, Any]:
     try:
         return _tmdb_get(path, params=params, ttl=ttl)
+    except Exception:
+        return {}
+
+
+def _safe_genre_map(media: str) -> Dict[int, str]:
+    try:
+        return {
+            int(g["id"]): g["name"]
+            for g in get_genres(media)
+            if g.get("id") and g.get("name")
+        }
     except Exception:
         return {}
 
@@ -83,7 +135,7 @@ def _compute_badge(date_str: str, allow_upcoming: bool = False) -> str:
         rel = datetime.strptime(s, "%Y-%m-%d").date()
     except ValueError:
         return ""
-    days = (date.today() - rel).days
+    days = (datetime.today().date() - rel).days
     if 0 <= days <= 75:
         return "Recién agregada"
     if allow_upcoming and -90 <= days < 0:
@@ -92,7 +144,7 @@ def _compute_badge(date_str: str, allow_upcoming: bool = False) -> str:
 
 
 def _pick_youtube_video(videos: List[Dict[str, Any]], lang_fallback: str = "") -> Optional[Dict[str, str]]:
-    candidates: List[Tuple[Tuple[int, int, int], Dict[str, str]]] = []
+    candidates: List[Tuple[Tuple[int, int, int, int], Dict[str, str]]] = []
     for vid in videos or []:
         if str(vid.get("site") or "").lower() != "youtube":
             continue
@@ -100,10 +152,12 @@ def _pick_youtube_video(videos: List[Dict[str, Any]], lang_fallback: str = "") -
         if vtype not in ("Trailer", "Teaser"):
             continue
         key = str(vid.get("key") or "").strip()
-        if not key:
+        if not key or not _YT_KEY_RE.fullmatch(key):
             continue
         iso = str(vid.get("iso_639_1") or lang_fallback or "").lower()
+        region = str(vid.get("iso_3166_1") or "").upper()
         lang_order = 0 if iso == "es" else (1 if iso == "en" else 2)
+        region_order = 0 if (iso == "es" and region in ("MX", "419")) else 1
         type_order = 0 if vtype == "Trailer" else 1
         official_order = 0 if vid.get("official") else 1
         info = {
@@ -112,7 +166,7 @@ def _pick_youtube_video(videos: List[Dict[str, Any]], lang_fallback: str = "") -
             "type_label": "Tráiler" if vtype == "Trailer" else "Teaser",
             "lang_label": "ES" if iso == "es" else ("EN" if iso == "en" else iso.upper()),
         }
-        candidates.append(((lang_order, type_order, official_order), info))
+        candidates.append(((lang_order, region_order, type_order, official_order), info))
     if not candidates:
         return None
     candidates.sort(key=lambda x: x[0])
@@ -161,17 +215,27 @@ def _fetch_title_logo(media: str, tid: str) -> str:
 
 
 def _attach_spotlight_meta(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    try:
-        movie_genres = {int(g["id"]): g["name"] for g in get_genres("movie") if g.get("id") and g.get("name")}
-    except Exception:
-        movie_genres = {}
-    try:
-        tv_genres = {int(g["id"]): g["name"] for g in get_genres("tv") if g.get("id") and g.get("name")}
-    except Exception:
-        tv_genres = {}
+    if not items:
+        return []
+
+    with ThreadPoolExecutor(max_workers=min(7, max(2, len(items) + 2))) as pool:
+        movie_genres_f = pool.submit(_safe_genre_map, "movie")
+        tv_genres_f = pool.submit(_safe_genre_map, "tv")
+        logo_futures = [
+            pool.submit(_fetch_title_logo, card.get("media", "movie"), str(card.get("id") or ""))
+            for card in items
+        ]
+        movie_genres = movie_genres_f.result()
+        tv_genres = tv_genres_f.result()
+        logos = []
+        for f in logo_futures:
+            try:
+                logos.append(f.result() or "")
+            except Exception:
+                logos.append("")
 
     enriched: List[Dict[str, Any]] = []
-    for card in items:
+    for card, logo_path in zip(items, logos):
         copy = dict(card)
         gmap = tv_genres if copy.get("media") == "tv" else movie_genres
         names = [
@@ -185,7 +249,7 @@ def _attach_spotlight_meta(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             copy["hero_poster_path"] = poster.replace(f"{_IMG}/w500/", f"{_IMG}/w780/", 1)
         elif poster:
             copy["hero_poster_path"] = poster
-        copy["logo_path"] = _fetch_title_logo(copy.get("media", "movie"), str(copy.get("id") or ""))
+        copy["logo_path"] = logo_path
         enriched.append(copy)
     return enriched
 
@@ -479,17 +543,7 @@ def _discover_provider(
 
     alt = _fetch_with_fallbacks(extra_attempts, min_items=min_items)
     return alt if len(alt) > len(cards) else cards
-
-
-def get_home() -> Dict[str, Any]:
-    if not get_tmdb_key():
-        return {
-            "tmdb_configured": False,
-            "notice": _DEMO_NOTICE,
-            "hero": None,
-            "rows": [],
-        }
-
+def _build_home_payload() -> Dict[str, Any]:
     # Definición de consultas base en paralelo para un inicio rápido y variado
     specs: List[Tuple[str, str, Dict[str, Any], str]] = [
         ("trending_day", "/trending/all/day", {}, ""),
@@ -691,6 +745,38 @@ def get_home() -> Dict[str, Any]:
         "spotlight": spotlight,
         "rows": rows,
     }
+
+
+def get_home() -> Dict[str, Any]:
+    key = get_tmdb_key()
+    if not key:
+        return {
+            "tmdb_configured": False,
+            "notice": _DEMO_NOTICE,
+            "hero": None,
+            "rows": [],
+        }
+
+    key_fp = hashlib.blake2b(key.encode("utf-8"), digest_size=8).hexdigest()
+    now = time.monotonic()
+    with _HOME_CACHE_LOCK:
+        hit = _HOME_CACHE.get(key_fp)
+        if hit and hit[0] > now:
+            return hit[1]
+
+    with _HOME_FETCH_LOCK:
+        now = time.monotonic()
+        with _HOME_CACHE_LOCK:
+            hit = _HOME_CACHE.get(key_fp)
+            if hit and hit[0] > now:
+                return hit[1]
+
+        payload = _build_home_payload()
+        if payload.get("rows"):
+            with _HOME_CACHE_LOCK:
+                _HOME_CACHE.clear()
+                _HOME_CACHE[key_fp] = (time.monotonic() + _TTL_HOME, payload)
+        return payload
 
 
 def get_new_popular(page: int = 1) -> Dict[str, Any]:
@@ -947,8 +1033,9 @@ def discover(
         without_clean = (without_genres or "").strip()
         if without_clean and re.fullmatch(r"\d+([|,]\d+)*", without_clean):
             params["without_genres"] = without_clean
-    if year and year.isdigit() and len(year) == 4:
-        params["primary_release_year" if m == "movie" else "first_air_date_year"] = year
+    year_clean = str(year or "").strip()
+    if year_clean.isdigit() and len(year_clean) == 4:
+        params["primary_release_year" if m == "movie" else "first_air_date_year"] = year_clean
 
     data = _tmdb_get(f"/discover/{m}", params)
     return {
@@ -1014,24 +1101,38 @@ def get_title_details(media: str, tmdb_id: str) -> Dict[str, Any]:
         trailer_picked = _fetch_trailer_video(m, tid, skip_es=True)
     trailer_key = trailer_picked["key"] if trailer_picked else ""
 
-    seasons = []
+    seasons: List[Dict[str, Any]] = []
     if m == "tv":
         for s in data.get("seasons") or []:
-            sn = s.get("season_number")
-            if sn is None or sn < 1 or int(s.get("episode_count") or 0) <= 0:
+            sn_raw = s.get("season_number")
+            if sn_raw is None:
+                continue
+            try:
+                sn_int = int(sn_raw)
+            except (TypeError, ValueError):
+                continue
+            ep_count = int(s.get("episode_count") or 0)
+            if sn_int < 0 or ep_count <= 0:
                 continue
             sp = s.get("poster_path") or ""
             seasons.append(
                 {
-                    "season_number": int(sn),
-                    "name": s.get("name") or f"Temporada {sn}",
-                    "episode_count": int(s.get("episode_count") or 0),
+                    "season_number": sn_int,
+                    "name": _format_season_name(sn_int, s.get("name") or ""),
+                    "episode_count": ep_count,
                     "air_date": s.get("air_date") or "",
                     "poster_path": f"{_IMG}/w342{sp}" if sp.startswith("/") else "",
                 }
             )
+        seasons.sort(key=lambda s: (1 if s["season_number"] < 1 else 0, s["season_number"]))
 
-    runtime = data.get("runtime") or ((data.get("episode_run_time") or [0])[0] if m == "tv" else 0) or 0
+    if m == "tv":
+        ep_runtimes = data.get("episode_run_time") or []
+        runtime = (ep_runtimes[0] if ep_runtimes else 0) or (data.get("last_episode_to_air") or {}).get("runtime") or 0
+    else:
+        runtime = data.get("runtime") or 0
+
+    regular_seasons_count = sum(1 for s in seasons if s["season_number"] >= 1)
     recs = _shape_list(((data.get("recommendations") or {}).get("results") or []), media_hint=m, limit=14)
     imdb_id = data.get("imdb_id") or (data.get("external_ids") or {}).get("imdb_id") or ""
     genres = [g.get("name") for g in (data.get("genres") or []) if g.get("name")]
@@ -1050,25 +1151,33 @@ def get_title_details(media: str, tmdb_id: str) -> Dict[str, Any]:
         "trailer_key": trailer_key,
         "cast": cast,
         "seasons": seasons,
-        "number_of_seasons": int(data.get("number_of_seasons") or len(seasons)),
+        "number_of_seasons": int(data.get("number_of_seasons") or regular_seasons_count),
         "number_of_episodes": int(data.get("number_of_episodes") or 0),
         "recommendations": recs,
     }
 
 
-def get_season_episodes(tmdb_id: str, season: int) -> Dict[str, Any]:
+def get_season_episodes(tmdb_id: str, season: Any) -> Dict[str, Any]:
     tid = str(tmdb_id or "").strip()
     if not tid.isdigit():
         raise ValueError("invalid_tmdb_id")
-    sn = max(1, int(season or 1))
+    if season is None or str(season).strip() == "":
+        sn = 1
+    else:
+        try:
+            sn = max(0, int(season))
+        except (TypeError, ValueError):
+            sn = 1
+
     data = _tmdb_get(f"/tv/{tid}/season/{sn}", ttl=_TTL_LONG)
     episodes = []
     for ep in data.get("episodes") or []:
         still = ep.get("still_path") or ""
+        ep_num = int(ep.get("episode_number") or 0)
         episodes.append(
             {
-                "episode_number": int(ep.get("episode_number") or 0),
-                "name": ep.get("name") or f"Episodio {ep.get('episode_number')}",
+                "episode_number": ep_num,
+                "name": ep.get("name") or f"Episodio {ep_num}",
                 "overview": ep.get("overview") or "",
                 "air_date": ep.get("air_date") or "",
                 "runtime": int(ep.get("runtime") or 0),
@@ -1076,10 +1185,10 @@ def get_season_episodes(tmdb_id: str, season: int) -> Dict[str, Any]:
                 "still_path": f"{_IMG}/w500{still}" if still.startswith("/") else "",
             }
         )
+    episodes.sort(key=lambda e: e["episode_number"])
     return {
         "tmdb_id": tid,
         "season_number": sn,
-        "name": data.get("name") or f"Temporada {sn}",
+        "name": _format_season_name(sn, data.get("name") or ""),
         "episodes": episodes,
     }
-
