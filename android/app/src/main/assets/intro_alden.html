@@ -3,155 +3,163 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Intro Alden</title>
+<title>ALDEN</title>
 <style>
-  html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}
-  canvas{width:100%;height:100%;display:block}
+  html,body{
+    margin:0;
+    padding:0;
+    width:100%;
+    height:100%;
+    height:100dvh;
+    background:#000;
+    overflow:hidden;
+    -webkit-tap-highlight-color:transparent;
+    -webkit-user-select:none;
+    user-select:none;
+  }
+  /* Resplandor radial de fondo (se conserva el nodo por compatibilidad;
+     desactivado porque el nuevo video trae fondo negro solido y su propio brillo) */
+  #bg{
+    position:fixed;
+    top:0;right:0;bottom:0;left:0;
+    pointer-events:none;
+    background:radial-gradient(circle at 50% 50%,rgba(190,10,18,0.38) 0%,rgba(120,6,12,0.12) 45%,rgba(0,0,0,0) 75%);
+    opacity:0;
+    transition:opacity 1.2s ease;
+  }
+  body.activo #bg{opacity:0}
+  #v{
+    position:fixed;
+    top:0;right:0;bottom:0;left:0;
+    width:100%;
+    height:100%;
+    display:block;
+    object-fit:contain;
+    background:#000;
+    opacity:1;
+    transition:opacity .7s ease;
+  }
+  /* Aro giratorio inferior */
+  #aro{
+    position:fixed;
+    left:50%;
+    bottom:36px;
+    bottom:calc(36px + env(safe-area-inset-bottom,0px));
+    width:46px;
+    height:46px;
+    margin-left:-23px;
+    pointer-events:none;
+    opacity:0;
+    transition:opacity .45s ease;
+  }
+  #aro svg{
+    width:100%;
+    height:100%;
+    display:block;
+    -webkit-animation:giro 1.4s linear infinite;
+    animation:giro 1.4s linear infinite;
+  }
+  #aro.visible{opacity:1}
+  @-webkit-keyframes giro{
+    from{-webkit-transform:rotate(0deg)}
+    to{-webkit-transform:rotate(360deg)}
+  }
+  @keyframes giro{
+    from{transform:rotate(0deg)}
+    to{transform:rotate(360deg)}
+  }
+  /* Boton de reproduccion (respaldo si autoplay esta bloqueado) */
+  #b{
+    position:fixed;
+    top:0;right:0;bottom:0;left:0;
+    margin:auto;
+    width:84px;
+    height:84px;
+    border-radius:50%;
+    border:2px solid #e50914;
+    background:rgba(0,0,0,0.85);
+    color:#e50914;
+    font-size:30px;
+    line-height:80px;
+    text-align:center;
+    padding:0 0 0 5px;
+    cursor:pointer;
+    outline:none;
+    z-index:10;
+    box-shadow:0 0 24px rgba(229,9,20,0.45);
+  }
+  #b[hidden]{display:none !important}
+  /* Fundido a negro al final */
+  body.saliendo #v,
+  body.saliendo #bg,
+  body.saliendo #aro{
+    opacity:0 !important;
+    transition:opacity .7s ease;
+  }
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<div id="bg"></div>
+<video id="v" playsinline webkit-playsinline preload="auto" disablepictureinpicture controlslist="nodownload noplaybackrate noremoteplayback" src="intro_rojo.mp4"></video>
+<div id="aro" aria-hidden="true">
+  <svg viewBox="0 0 60 60">
+    <circle cx="30" cy="30" r="24" fill="none" stroke="rgba(229,9,20,0.28)" stroke-width="4"></circle>
+    <circle cx="30" cy="30" r="24" fill="none" stroke="rgba(255,75,85,1)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="43 160"></circle>
+  </svg>
+</div>
+<button id="b" type="button" hidden>&#9654;</button>
 <script>
 (function () {
-  var T0 = 0.2, TI = 2.4, DUR = 6.9, CY = 450;
-  var cv = document.getElementById('c');
-  var x = cv.getContext('2d', { alpha: false });
-  if (!x) return;
+  var DESPUES = '';       // ej: 'inicio.html' (vacio si la app nativa cambia de pantalla)
+  var FADE_DUR = 0.7;     // acompana el fundido natural del video (~5.0s a 5.8s)
+  var ARO_DESDE = 3.3;    // segundo en que aparece el aro (justo al terminar de revelarse ALDEN)
+  var MOSTRAR_ARO = true; // pon false si quieres la intro limpia sin aro de carga
 
-  var rAF = window.requestAnimationFrame || function (cb) {
-    return window.setTimeout(function () { cb(Date.now()); }, 16);
-  };
-  var cAF = window.cancelAnimationFrame || function (id) {
-    window.clearTimeout(id);
-  };
+  var v = document.getElementById('v');
+  var bg = document.getElementById('bg');
+  var b = document.getElementById('b');
+  var aro = document.getElementById('aro');
+  var body = document.body;
 
-  function mk(w, h) {
-    var c = document.createElement('canvas');
-    c.width = Math.max(1, w);
-    c.height = Math.max(1, h);
-    return c;
+  var done = false;
+  var fading = false;
+  var starting = false;
+  var iniciado = false;
+  var fadeStart = 0;
+  var endTimer = 0;
+  var loadTimer = 0;
+
+  if (!v) return;
+
+  function limpiarTimers() {
+    if (endTimer) { window.clearTimeout(endTimer); endTimer = 0; }
+    if (loadTimer) { window.clearTimeout(loadTimer); loadTimer = 0; }
   }
 
-  var W = 0, H = 0, S = 1, t0 = null, last = 0, done = false, raf = 0;
-  var P = [], N = [], E = [], ac = null, master = null;
-  var art = mk(1080, 360), trail = mk(1080, 900);
-  var tx = trail.getContext('2d');
-  var q = mk(1, 1), qx = q.getContext('2d');
-  var e = mk(1, 1), ex = e.getContext('2d');
-
-  function R(a, b) { return a + Math.random() * (b - a); }
-  function cl(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
-  function ease(v) { var c = 1 - cl(v); return 1 - c * c; }
-  function bz(p, u, k) {
-    var m = 1 - u;
-    return m * m * m * p[0][k] + 3 * m * m * u * p[1][k] +
-           3 * m * u * u * p[2][k] + u * u * u * p[3][k];
+  function mostrarAro(ver) {
+    if (!aro) return;
+    if (ver && MOSTRAR_ARO && !fading && !done && b.hidden) {
+      aro.classList.add('visible');
+    } else {
+      aro.classList.remove('visible');
+    }
   }
 
-  function size() {
-    var d = Math.min(window.devicePixelRatio || 1, 2);
-    var iw = window.innerWidth || document.documentElement.clientWidth || 360;
-    var ih = window.innerHeight || document.documentElement.clientHeight || 640;
-    if (iw < 1) iw = 360;
-    if (ih < 1) ih = 640;
-    W = cv.width = Math.round(iw * d);
-    H = cv.height = Math.round(ih * d);
-    S = Math.min(W / 1080, H / 900);
-    q.width = Math.max(1, W >> 2);
-    q.height = Math.max(1, H >> 2);
-    e.width = Math.max(1, W >> 4);
-    e.height = Math.max(1, H >> 4);
-  }
-  window.addEventListener('resize', size);
-
-  function buildArt() {
-    var ag = art.getContext('2d');
-    var word = 'ALDEN', gap = 28, fs = 200;
-    var widths = [], totalW = 0, i;
-
-    ag.clearRect(0, 0, 1080, 360);
-    ag.font = '900 ' + fs + 'px sans-serif';
-    for (i = 0; i < word.length; i++) {
-      var cw = ag.measureText(word.charAt(i)).width;
-      widths.push(cw);
-      totalW += cw + (i < word.length - 1 ? gap : 0);
-    }
-    if (totalW > 880) {
-      var sc = 880 / totalW;
-      fs = Math.floor(fs * sc);
-      gap = Math.floor(gap * sc);
-      ag.font = '900 ' + fs + 'px sans-serif';
-      widths = []; totalW = 0;
-      for (i = 0; i < word.length; i++) {
-        cw = ag.measureText(word.charAt(i)).width;
-        widths.push(cw);
-        totalW += cw + (i < word.length - 1 ? gap : 0);
-      }
-    }
-
-    var grad = ag.createLinearGradient(0, 80, 0, 280);
-    grad.addColorStop(0, '#ff4d5a');
-    grad.addColorStop(0.35, '#e50914');
-    grad.addColorStop(1, '#7a0208');
-
-    var curX = 540 - totalW / 2;
-    ag.textAlign = 'left';
-    ag.textBaseline = 'middle';
-    for (i = 0; i < word.length; i++) {
-      var ch = word.charAt(i);
-      ag.shadowColor = 'rgba(229,9,20,0.85)';
-      ag.shadowBlur = 22;
-      ag.fillStyle = grad;
-      ag.fillText(ch, curX, 180);
-      ag.shadowBlur = 0;
-      ag.lineWidth = 2;
-      ag.strokeStyle = 'rgba(255,175,180,0.45)';
-      ag.strokeText(ch, curX, 180);
-      curX += widths[i] + gap;
-    }
-
-    // Linea acento inferior
-    var bar = ag.createLinearGradient(200, 0, 880, 0);
-    bar.addColorStop(0, 'rgba(229,9,20,0)');
-    bar.addColorStop(0.5, 'rgba(255,60,72,0.95)');
-    bar.addColorStop(1, 'rgba(229,9,20,0)');
-    ag.fillStyle = bar;
-    ag.fillRect(200, 290, 680, 4);
-  }
-
-  function setup() {
-    P = []; N = []; E = [];
-    var nLen = 60, raw = [], i;
-    for (i = 0; i < nLen; i++) raw.push(Math.random());
-    for (i = 0; i < nLen; i++) {
-      var a = i > 0 ? raw[i - 1] : raw[i];
-      var b = i < nLen - 1 ? raw[i + 1] : raw[i];
-      N.push((raw[i] + a + b) / 3);
-    }
-    for (i = 0; i < 420; i++) {
-      var txp = R(110, 970), typ = R(360, 540);
-      var L = txp < 540, s = L ? 1 : -1;
-      var d = Math.min(txp, 1080 - txp) / 540 * 0.82 +
-              N[Math.min(N.length - 1, Math.floor(Math.max(0, typ - 270) / 6))] * 0.11;
-      P.push({
-        p: [
-          [L ? -80 : 1160, (L ? 610 : 280) + R(-80, 80)],
-          [(L ? -80 : 1160) + s * R(160, 380), (L ? 610 : 280) + (L ? -1 : 1) * R(-50, 220)],
-          [txp - s * R(20, 140), typ + R(-140, 140)],
-          [txp, typ]
-        ],
-        ta: T0 + (TI - T0) * Math.pow(cl((d + 0.08) / 1.18), 0.8),
-        tr: R(0.55, 0.95)
-      });
-    }
-    for (i = 0; i < 75; i++) {
-      E.push([R(40, 1040), CY + R(-260, 260), R(18, 65), R(0, 6.28), R(1.5, 3.2)]);
-    }
+  function iniciarFundido() {
+    if (fading || done) return;
+    fading = true;
+    fadeStart = Date.now();
+    mostrarAro(false);
+    b.hidden = true;
+    v.style.transitionDuration = FADE_DUR + 's';
+    if (bg) bg.style.transitionDuration = FADE_DUR + 's';
+    body.classList.add('saliendo');
   }
 
   function fin() {
     if (done) return;
     done = true;
+    limpiarTimers();
     try {
       if (window.App && typeof window.App.introTerminada === 'function') {
         window.App.introTerminada();
@@ -172,240 +180,130 @@
         window.webkit.messageHandlers.introTerminada.postMessage('');
       }
     } catch (e4) {}
+    if (DESPUES) {
+      try { window.location.href = DESPUES; } catch (e5) {}
+    }
   }
 
-  function sound() {
+  function programarCargaMax() {
+    if (loadTimer) window.clearTimeout(loadTimer);
+    loadTimer = window.setTimeout(function () {
+      if (!iniciado && !done && b.hidden && v.readyState < 2) {
+        iniciarFundido();
+        endTimer = window.setTimeout(fin, 200);
+      }
+    }, 10000);
+  }
+
+  function play(reiniciar) {
+    if (done || fading || starting) return;
+    starting = true;
+    b.hidden = true;
+    if (reiniciar && (v.ended || (v.readyState >= 1 && v.currentTime > 0.05))) {
+      try { v.currentTime = 0; } catch (e0) {}
+    }
+    try { v.muted = false; } catch (eM) {}
+    body.classList.add('activo');
+    programarCargaMax();
+
+    var p;
     try {
-      if (ac && typeof ac.close === 'function') ac.close();
-      var AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      ac = new AC();
-      if (typeof ac.resume === 'function') ac.resume();
-      master = ac.createDynamicsCompressor();
-      var vol = ac.createGain();
-      vol.gain.value = 0.8;
-      master.connect(vol);
-      vol.connect(ac.destination);
-
-      function tone(freq, at, dur, v, f2, rise) {
-        var o = ac.createOscillator(), g = ac.createGain(), s = ac.currentTime + at;
-        o.frequency.setValueAtTime(freq, s);
-        if (f2) o.frequency.exponentialRampToValueAtTime(f2, s + (rise ? dur : 0.35));
-        g.gain.setValueAtTime(0.001, s);
-        g.gain.exponentialRampToValueAtTime(v, s + (rise ? dur : 0.03));
-        g.gain.exponentialRampToValueAtTime(0.001, s + dur + (rise ? 0.05 : 0));
-        o.connect(g); g.connect(master);
-        o.start(s); o.stop(s + dur + 0.1);
-      }
-      function noise(at, dur, v, rise) {
-        var len = Math.floor(ac.sampleRate * dur);
-        var buf = ac.createBuffer(1, len, ac.sampleRate);
-        var ch = buf.getChannelData(0);
-        for (var i = 0; i < len; i++) {
-          var p = i / len;
-          ch[i] = (Math.random() * 2 - 1) * (rise ? p * p : Math.pow(1 - p, 4));
-        }
-        var src = ac.createBufferSource(), flt = ac.createBiquadFilter(), g = ac.createGain();
-        src.buffer = buf;
-        flt.frequency.value = rise ? 2600 : 1200;
-        g.gain.value = v;
-        src.connect(flt); flt.connect(g); g.connect(master);
-        src.start(ac.currentTime + at);
-      }
-      tone(90, T0, TI - T0, 0.22, 420, true);
-      noise(T0, TI - T0, 0.25, true);
-      tone(115, TI, 2.4, 0.9, 38);
-      noise(TI, 0.5, 0.7, false);
-      var chord = [73.42, 110, 146.83, 174.61];
-      for (var ci = 0; ci < chord.length; ci++) tone(chord[ci], TI, 3.8, 0.14);
-    } catch (errA) {}
-  }
-
-  function frame(now) {
-    if (t0 === null) { t0 = now; last = now; }
-    var d = Math.min(window.devicePixelRatio || 1, 2);
-    var iw = window.innerWidth || 0, ih = window.innerHeight || 0;
-    if (iw > 0 && ih > 0 && (Math.abs(Math.round(iw * d) - W) > 2 || Math.abs(Math.round(ih * d) - H) > 2)) {
-      size();
+      p = v.play();
+    } catch (errPlay) {
+      starting = false;
+      limpiarTimers();
+      mostrarAro(false);
+      b.hidden = false;
+      return;
     }
 
-    var t = (now - t0) / 1000;
-    var step = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
-    var dt = t - TI;
-    last = now;
-
-    x.setTransform(1, 0, 0, 1, 0, 0);
-    x.globalCompositeOperation = 'source-over';
-    x.globalAlpha = 1;
-    x.fillStyle = '#000';
-    x.fillRect(0, 0, W, H);
-
-    // Resplandor radial sutil de fondo
-    var bgA = cl(t / 1.2) * (dt >= 0 ? 0.35 + 0.25 * Math.exp(-dt / 0.6) : 0.22);
-    var rg = x.createRadialGradient(W / 2, H / 2, 10, W / 2, H / 2, Math.max(W, H) * 0.6);
-    rg.addColorStop(0, 'rgba(190,10,18,' + bgA + ')');
-    rg.addColorStop(1, 'rgba(0,0,0,0)');
-    x.fillStyle = rg;
-    x.fillRect(0, 0, W, H);
-
-    var z = 1 + 0.03 * cl(t / TI), sx = 0, sy = 0;
-    if (dt >= 0) {
-      z = 1.03 + 0.08 * Math.exp(-dt / 0.22) + 0.05 * dt / (DUR - TI);
-      sx = 9 * Math.exp(-dt / 0.14) * Math.sin(dt * 95);
-      sy = 7 * Math.exp(-dt / 0.14) * Math.cos(dt * 80);
-    }
-    var endP = cl((t - DUR + 0.85) / 0.85);
-    z += 0.22 * endP * endP * endP;
-    var k = S * z;
-    x.setTransform(k, 0, 0, k, W / 2 - 540 * k + sx * S, H / 2 - CY * k + sy * S);
-
-    // Revelado del logo ALDEN
-    var f = Math.pow(cl((t - T0) / (TI - T0)), 1.2) * 1.18 - 0.08;
-    if (dt >= 0) {
-      x.drawImage(art, 0, 270);
+    if (p && typeof p.then === 'function') {
+      p.then(function () {
+        starting = false;
+      }, function () {
+        starting = false;
+        if (loadTimer) { window.clearTimeout(loadTimer); loadTimer = 0; }
+        mostrarAro(false);
+        if (!done && !fading) b.hidden = false;
+      });
     } else {
-      for (var i = 0; i < N.length; i++) {
-        var rowY = i * 6;
-        var v = cl((f - N[i] * 0.11) / 0.82);
-        var w = v * 540;
-        if (w < 1) continue;
-        x.globalCompositeOperation = 'source-over';
-        x.drawImage(art, 0, rowY, w, 6, 0, 270 + rowY, w, 6);
-        x.drawImage(art, 1080 - w, rowY, w, 6, 1080 - w, 270 + rowY, w, 6);
-        if (v < 1) {
-          x.globalCompositeOperation = 'lighter';
-          var cw = Math.min(18, w);
-          x.drawImage(art, w - cw, rowY, cw, 6, w - cw, 270 + rowY, cw, 6);
-          x.drawImage(art, 1080 - w, rowY, cw, 6, 1080 - w, 270 + rowY, cw, 6);
-        }
-      }
-    }
-
-    // Estelas de luz
-    x.globalCompositeOperation = 'lighter';
-    tx.globalCompositeOperation = 'destination-out';
-    tx.fillStyle = 'rgba(0,0,0,' + (1 - Math.pow(0.68, step * 30)) + ')';
-    tx.fillRect(0, 0, 1080, 900);
-    tx.globalCompositeOperation = 'source-over';
-    tx.strokeStyle = 'rgba(235,20,30,0.65)';
-    tx.lineWidth = 2;
-    tx.beginPath();
-    var ds = [0.14, 0.09, 0.045, 0];
-    for (var pi = 0; pi < P.length; pi++) {
-      var pa = P[pi], u = (t - pa.ta + pa.tr) / pa.tr;
-      if (u <= 0 || u > 1.12) continue;
-      for (var di = 0; di < ds.length; di++) {
-        var dv = ease(u - ds[di]);
-        var bx = bz(pa.p, dv, 0), by = bz(pa.p, dv, 1);
-        if (di === 0) tx.moveTo(bx, by); else tx.lineTo(bx, by);
-      }
-    }
-    tx.stroke();
-    x.drawImage(trail, 0, 0);
-
-    // Barrido de brillo metalico
-    if (dt > 0.35) {
-      var pos = (((dt - 0.35) * 0.65) % 1.5 - 0.25) * 1080;
-      for (var li = -2; li <= 2; li++) {
-        var la = pos + li * 18;
-        if (la < 0 || la > 1062) continue;
-        x.globalAlpha = 0.35 * (1 - Math.abs(li) / 3);
-        x.drawImage(art, la, 0, 18, 360, la, 270, 18, 360);
-      }
-      x.globalAlpha = 1;
-    }
-
-    // Particulas flotantes tras el impacto
-    if (dt > 0) {
-      for (var mi = 0; mi < E.length; mi++) {
-        var em = E[mi];
-        var ea = (0.45 + 0.55 * Math.sin(t * 5.5 + em[3])) * cl(dt / 0.45);
-        x.fillStyle = 'rgba(255,45,55,' + ea + ')';
-        x.beginPath();
-        x.arc(em[0] + 16 * Math.sin(t * 1.4 + em[3]), em[1] - em[2] * dt, em[4], 0, 6.283);
-        x.fill();
-      }
-    }
-
-    // Aro giratorio inferior
-    if (dt > 0.3) {
-      var spinA = cl((dt - 0.3) / 0.45);
-      x.save();
-      x.translate(540, 660);
-      x.rotate(t * 4.5);
-      x.strokeStyle = 'rgba(229,9,20,' + (0.28 * spinA) + ')';
-      x.lineWidth = 4;
-      x.beginPath();
-      x.arc(0, 0, 26, 0, 6.283);
-      x.stroke();
-      x.strokeStyle = 'rgba(255,75,85,' + spinA + ')';
-      x.lineWidth = 4.5;
-      x.lineCap = 'round';
-      x.beginPath();
-      x.arc(0, 0, 26, 0, 1.8);
-      x.stroke();
-      x.restore();
-    }
-
-    // Resplandor (bloom)
-    qx.globalCompositeOperation = 'source-over';
-    qx.clearRect(0, 0, q.width, q.height);
-    qx.drawImage(cv, 0, 0, q.width, q.height);
-    ex.globalCompositeOperation = 'source-over';
-    ex.clearRect(0, 0, e.width, e.height);
-    ex.drawImage(q, 0, 0, e.width, e.height);
-
-    var gain = 0.48 + (dt >= 0 ? 0.45 * Math.exp(-dt / 0.3) : 0);
-    x.save();
-    x.setTransform(1, 0, 0, 1, 0, 0);
-    x.globalCompositeOperation = 'lighter';
-    x.globalAlpha = Math.min(1, gain);
-    x.drawImage(e, 0, 0, W, H);
-    x.globalAlpha = Math.min(1, gain * 0.32);
-    x.drawImage(q, 0, 0, W, H);
-    x.restore();
-
-    // Destello horizontal de impacto
-    if (dt >= 0) {
-      var fa = Math.exp(-dt / 0.28);
-      var gr = x.createLinearGradient(0, 0, W, 0);
-      gr.addColorStop(0, 'rgba(255,40,50,0)');
-      gr.addColorStop(0.5, 'rgba(255,80,90,' + fa + ')');
-      gr.addColorStop(1, 'rgba(255,40,50,0)');
-      x.setTransform(1, 0, 0, 1, 0, 0);
-      x.globalCompositeOperation = 'lighter';
-      x.fillStyle = gr;
-      x.fillRect(0, H / 2 - 2, W, 4);
-      x.globalAlpha = 0.35;
-      x.fillRect(0, H / 2 - 14, W, 28);
-      x.globalAlpha = 1;
-    }
-
-    // Fundido a negro al final
-    var fade = cl((DUR - 0.05 - t) / 0.7);
-    x.setTransform(1, 0, 0, 1, 0, 0);
-    x.globalCompositeOperation = 'source-over';
-    x.fillStyle = 'rgba(0,0,0,' + (1 - fade) + ')';
-    x.fillRect(0, 0, W, H);
-
-    if (t < DUR) {
-      raf = rAF(frame);
-    } else {
-      fin();
+      starting = false;
     }
   }
 
-  document.addEventListener('pointerdown', function () {
-    if (ac && ac.state !== 'running') {
-      try { ac.resume(); } catch (errR) {}
+  v.addEventListener('playing', function () {
+    iniciado = true;
+    starting = false;
+    b.hidden = true;
+    if (loadTimer) { window.clearTimeout(loadTimer); loadTimer = 0; }
+    body.classList.add('activo');
+    mostrarAro(v.currentTime >= ARO_DESDE);
+  });
+
+  v.addEventListener('loadeddata', function () {
+    if (loadTimer) { window.clearTimeout(loadTimer); loadTimer = 0; }
+  });
+
+  v.addEventListener('waiting', function () {
+    if (!done && !fading && b.hidden) mostrarAro(true);
+  });
+
+  v.addEventListener('stalled', function () {
+    if (!done && !fading && b.hidden && v.readyState < 3) mostrarAro(true);
+  });
+
+  v.addEventListener('timeupdate', function () {
+    if (done || fading) return;
+    if (MOSTRAR_ARO && v.currentTime >= ARO_DESDE) {
+      mostrarAro(true);
+    }
+    if (v.duration && isFinite(v.duration) && v.duration > FADE_DUR) {
+      var restante = v.duration - v.currentTime;
+      if (restante <= FADE_DUR + 0.08) {
+        iniciarFundido();
+      }
     }
   });
 
-  size();
-  buildArt();
-  setup();
-  sound();
-  raf = rAF(frame);
+  v.addEventListener('ended', function () {
+    if (done) return;
+    iniciarFundido();
+    var restanteMs = Math.max(0, Math.round(FADE_DUR * 1000 - (Date.now() - fadeStart)));
+    if (endTimer) window.clearTimeout(endTimer);
+    endTimer = window.setTimeout(fin, restanteMs);
+  });
+
+  v.addEventListener('error', function () {
+    if (done) return;
+    iniciarFundido();
+    if (endTimer) window.clearTimeout(endTimer);
+    endTimer = window.setTimeout(fin, 200);
+  });
+
+  b.addEventListener('click', function (ev) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    play(false);
+  });
+
+  document.addEventListener('click', function () {
+    if (done || fading) return;
+    if (v.paused) {
+      play(false);
+    } else if (v.muted) {
+      try { v.muted = false; } catch (eU) {}
+    }
+  });
+
+  // Permite que la app nativa salte la intro si lo necesita
+  window.saltarIntro = function () {
+    if (done) return;
+    try { v.pause(); } catch (eP) {}
+    iniciarFundido();
+    if (endTimer) window.clearTimeout(endTimer);
+    endTimer = window.setTimeout(fin, 250);
+  };
+
+  play(false);
 })();
 </script>
 </body>
