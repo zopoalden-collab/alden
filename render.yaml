@@ -19,3 +19,11 @@ services:
         sync: false
       - key: OPENSUBTITLES_USER_AGENT
         value: "Alden v1.0"
+      - key: PYTHONUNBUFFERED
+        value: "1"
+    # En plan: free el almacenamiento es efímero (data/alden.db se reinicia en cada redeploy).
+    # Si más adelante usas un plan de pago con discos persistentes, descomenta y añade ALDEN_DB=/var/data/alden.db:
+    # disk:
+    #   name: alden-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
