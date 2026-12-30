@@ -31,6 +31,53 @@ const VALID_SORTS = new Set([
   'vote_average.desc',
   'primary_release_date.desc',
 ]);
+const VALID_THEMES = new Set(['obsidian', 'midnight', 'cinema']);
+
+const DEFAULT_LANG_KEY = 'alden_default_lang';
+const PREFS_STORAGE_KEY = 'alden_preferences';
+const PROFILE_STORAGE_KEY = 'alden_profile';
+
+const DEFAULT_PREFERENCES = {
+  default_lang: 'es-MX',
+  autoplay_next: true,
+  autoplay_countdown_sec: 8,
+  subtitle_lang: 'es',
+  subtitles_enabled: false,
+  quality: 'auto',
+  theme: 'obsidian',
+};
+
+const DEFAULT_PROFILE = {
+  id: 1,
+  display_name: 'Alden',
+  avatar_url: '',
+  avatar_color: '#e50914',
+  bio: '',
+  updated_at: 0,
+};
+
+function readStorageJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? { ...fallback, ...parsed } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorageJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* noop */
+  }
+}
+
+function isAbortError(err) {
+  return err?.name === 'AbortError';
+}
 
 function readInitialRoute() {
   try {
@@ -92,7 +139,10 @@ function readInitialRoute() {
 
 function readDefaultLang() {
   try {
-    return localStorage.getItem('alden_default_lang') || 'es-MX';
+    const direct = localStorage.getItem(DEFAULT_LANG_KEY);
+    if (direct) return direct;
+    const savedPrefs = readStorageJson(PREFS_STORAGE_KEY, DEFAULT_PREFERENCES);
+    return savedPrefs.default_lang || 'es-MX';
   } catch {
     return 'es-MX';
   }
@@ -135,7 +185,9 @@ function CatalogRow({ row, onOpen, onOpenLink }) {
   };
 
   return (
-    <section className={`catalog-row ${showTitles ? 'has-titles' : ''} ${isTop10 ? 'is-top10-row' : ''}`}>
+    <section
+      className={`catalog-row ${showTitles ? 'has-titles' : ''} ${isTop10 ? 'is-top10-row' : ''}`}
+    >
       <div className="row-head">
         {row.link ? (
           <button
@@ -200,6 +252,7 @@ function CatalogRow({ row, onOpen, onOpenLink }) {
 export default function App() {
   const searchInputRef = useRef(null);
   const playReqIdRef = useRef(0);
+  const libraryReqIdRef = useRef(0);
   const [initialRoute] = useState(() => readInitialRoute());
 
   const [tab, setTab] = useState(initialRoute.tab);
@@ -207,6 +260,13 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [languages, setLanguages] = useState([]);
   const [defaultLang, setDefaultLang] = useState(() => readDefaultLang());
+  const [preferences, setPreferences] = useState(() => ({
+    ...readStorageJson(PREFS_STORAGE_KEY, DEFAULT_PREFERENCES),
+    default_lang: readDefaultLang(),
+  }));
+  const [profile, setProfile] = useState(() =>
+    readStorageJson(PROFILE_STORAGE_KEY, DEFAULT_PROFILE)
+  );
 
   const [homeData, setHomeData] = useState(null);
   const [spotlightIdx, setSpotlightIdx] = useState(0);
@@ -240,41 +300,102 @@ export default function App() {
   const [playerSession, setPlayerSession] = useState(null);
 
   const refreshLibrary = useCallback(() => {
+    const reqId = ++libraryReqIdRef.current;
     api
       .library()
-      .then((res) =>
+      .then((res) => {
+        if (reqId !== libraryReqIdRef.current || !res) return;
         setLibrary({
-          watchlist: Array.isArray(res?.watchlist) ? res.watchlist : [],
-          likes: Array.isArray(res?.likes) ? res.likes : [],
-          history: Array.isArray(res?.history) ? res.history : [],
-        })
-      )
+          watchlist: Array.isArray(res.watchlist) ? res.watchlist : [],
+          likes: Array.isArray(res.likes) ? res.likes : [],
+          history: Array.isArray(res.history) ? res.history : [],
+        });
+      })
       .catch(() => {});
   }, []);
 
   useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+
     api
-      .health()
+      .health({ signal: controller.signal })
       .then((res) => {
+        if (!alive || !res) return;
         setHealth(res);
-        setLanguages(res.languages || []);
+        setLanguages(Array.isArray(res.languages) ? res.languages : []);
       })
       .catch(() => {});
+
     refreshLibrary();
+
     api
-      .home()
-      .then((res) => setHomeData(res))
-      .catch(() => setHomeData({ tmdb_configured: false, rows: [] }))
-      .finally(() => setLoadingHome(false));
+      .home({ signal: controller.signal })
+      .then((res) => {
+        if (alive && res) setHomeData(res);
+      })
+      .catch((err) => {
+        if (alive && !isAbortError(err)) {
+          setHomeData({ tmdb_configured: false, rows: [] });
+        }
+      })
+      .finally(() => {
+        if (alive) setLoadingHome(false);
+      });
+
+    api
+      .getPreferences({ signal: controller.signal })
+      .then((res) => {
+        if (!alive || !res?.preferences) return;
+        const merged = { ...DEFAULT_PREFERENCES, ...res.preferences };
+        if (Number(res.updated_at || 0) > 0) {
+          setPreferences(merged);
+          writeStorageJson(PREFS_STORAGE_KEY, merged);
+          if (merged.default_lang) {
+            setDefaultLang(merged.default_lang);
+          }
+        } else {
+          setPreferences((prev) => {
+            const keepLang = { ...merged, default_lang: prev.default_lang || merged.default_lang };
+            writeStorageJson(PREFS_STORAGE_KEY, keepLang);
+            return keepLang;
+          });
+        }
+      })
+      .catch(() => {});
+
+    api
+      .getProfile({ signal: controller.signal })
+      .then((res) => {
+        if (!alive || !res?.profile) return;
+        const merged = { ...DEFAULT_PROFILE, ...res.profile };
+        setProfile(merged);
+        writeStorageJson(PROFILE_STORAGE_KEY, merged);
+      })
+      .catch(() => {});
+
+    return () => {
+      alive = false;
+      controller.abort();
+    };
   }, [refreshLibrary]);
 
   useEffect(() => {
     try {
-      localStorage.setItem('alden_default_lang', defaultLang);
+      localStorage.setItem(DEFAULT_LANG_KEY, defaultLang);
     } catch {
       /* noop */
     }
   }, [defaultLang]);
+
+  useEffect(() => {
+    try {
+      const nextTheme = VALID_THEMES.has(preferences.theme) ? preferences.theme : 'obsidian';
+      document.documentElement.dataset.theme = nextTheme;
+    } catch {
+      /* noop */
+    }
+  }, [preferences.theme]);
 
   useEffect(() => {
     try {
@@ -312,7 +433,17 @@ export default function App() {
     } catch {
       /* noop */
     }
-  }, [tab, asiaTab, selectedGenre, selectedYear, sortBy, page, newPopularPage, searchQuery, detailTarget]);
+  }, [
+    tab,
+    asiaTab,
+    selectedGenre,
+    selectedYear,
+    sortBy,
+    page,
+    newPopularPage,
+    searchQuery,
+    detailTarget,
+  ]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -348,6 +479,12 @@ export default function App() {
 
   const spotlights = homeData?.spotlight || [];
   useEffect(() => {
+    if (spotlights.length > 0 && spotlightIdx >= spotlights.length) {
+      setSpotlightIdx(0);
+    }
+  }, [spotlights.length, spotlightIdx]);
+
+  useEffect(() => {
     if (spotlights.length <= 1 || tab !== 'home') return;
     const id = setInterval(() => {
       setSpotlightIdx((i) => (i + 1) % spotlights.length);
@@ -363,15 +500,16 @@ export default function App() {
       return;
     }
     let alive = true;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       setSearching(true);
       api
-        .search(q)
+        .search(q, 1, { signal: controller.signal })
         .then((res) => {
-          if (alive) setSearchResults(res.results || []);
+          if (alive) setSearchResults(Array.isArray(res?.results) ? res.results : []);
         })
-        .catch(() => {
-          if (alive) setSearchResults([]);
+        .catch((err) => {
+          if (alive && !isAbortError(err)) setSearchResults([]);
         })
         .finally(() => {
           if (alive) setSearching(false);
@@ -380,15 +518,17 @@ export default function App() {
     return () => {
       alive = false;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [searchQuery]);
 
   useEffect(() => {
     if (tab !== 'new_popular') return;
     let alive = true;
+    const controller = new AbortController();
     setLoadingNewPopular(true);
     api
-      .newPopular(newPopularPage)
+      .newPopular(newPopularPage, { signal: controller.signal })
       .then((res) => {
         if (alive && res) {
           setNewPopularData({
@@ -400,8 +540,8 @@ export default function App() {
           });
         }
       })
-      .catch(() => {
-        if (alive) {
+      .catch((err) => {
+        if (alive && !isAbortError(err)) {
           setNewPopularData({
             tmdb_configured: true,
             page: newPopularPage,
@@ -416,12 +556,14 @@ export default function App() {
       });
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [tab, newPopularPage]);
 
   useEffect(() => {
     if (!['movie', 'tv', 'anime', 'asia'].includes(tab)) return;
     let alive = true;
+    const controller = new AbortController();
     const isAnime = tab === 'anime';
     const isAsia = tab === 'asia';
     const media = isAnime || isAsia ? 'tv' : tab;
@@ -430,14 +572,14 @@ export default function App() {
 
     if (!isAnime) {
       api
-        .genres(media)
+        .genres(media, { signal: controller.signal })
         .then((res) => {
           if (!alive) return;
-          const list = res.genres || [];
+          const list = Array.isArray(res?.genres) ? res.genres : [];
           setGenres(isAsia ? list.filter((g) => String(g.id) !== '16') : list);
         })
-        .catch(() => {
-          if (alive) setGenres([]);
+        .catch((err) => {
+          if (alive && !isAbortError(err)) setGenres([]);
         });
     } else {
       setGenres([]);
@@ -445,22 +587,33 @@ export default function App() {
 
     setLoadingDiscover(true);
     api
-      .discover({
-        media,
-        genre: isAnime ? '' : selectedGenre,
-        year: selectedYear,
-        sort: sortBy,
-        page,
-        anime: isAnime,
-        originalLanguage: isKdrama ? 'ko' : '',
-        originCountry: isCdrama ? 'CN|TW|HK' : '',
-        withoutGenres: isAsia ? '16' : '',
-      })
+      .discover(
+        {
+          media,
+          genre: isAnime ? '' : selectedGenre,
+          year: selectedYear,
+          sort: sortBy,
+          page,
+          anime: isAnime,
+          originalLanguage: isKdrama ? 'ko' : '',
+          originCountry: isCdrama ? 'CN|TW|HK' : '',
+          withoutGenres: isAsia ? '16' : '',
+        },
+        { signal: controller.signal }
+      )
       .then((res) => {
-        if (alive) setDiscoverData(res);
+        if (alive && res) {
+          setDiscoverData({
+            results: Array.isArray(res.results) ? res.results : [],
+            total_pages: Number(res.total_pages || 1),
+            page: Number(res.page || page),
+          });
+        }
       })
-      .catch(() => {
-        if (alive) setDiscoverData({ results: [], total_pages: 1, page: 1 });
+      .catch((err) => {
+        if (alive && !isAbortError(err)) {
+          setDiscoverData({ results: [], total_pages: 1, page: 1 });
+        }
       })
       .finally(() => {
         if (alive) setLoadingDiscover(false);
@@ -468,8 +621,10 @@ export default function App() {
 
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [tab, asiaTab, selectedGenre, selectedYear, sortBy, page]);
+
   const suggestedItems = useMemo(() => {
     const out = [];
     const seen = new Set();
@@ -485,6 +640,39 @@ export default function App() {
     return out;
   }, [homeData]);
 
+  const years = useMemo(
+    () => Array.from({ length: 30 }, (_, i) => String(new Date().getFullYear() - i)),
+    []
+  );
+
+  const handleDefaultLangChange = useCallback((nextLang) => {
+    const code = String(nextLang || '').trim() || 'es-MX';
+    setDefaultLang(code);
+    setPreferences((prev) => {
+      const updated = { ...prev, default_lang: code };
+      writeStorageJson(PREFS_STORAGE_KEY, updated);
+      return updated;
+    });
+  }, []);
+
+  const handlePreferencesChange = useCallback((nextPrefs) => {
+    if (!nextPrefs || typeof nextPrefs !== 'object') return;
+    setPreferences((prev) => {
+      const merged = { ...DEFAULT_PREFERENCES, ...prev, ...nextPrefs };
+      writeStorageJson(PREFS_STORAGE_KEY, merged);
+      return merged;
+    });
+  }, []);
+
+  const handleProfileChange = useCallback((nextProfile) => {
+    if (!nextProfile || typeof nextProfile !== 'object') return;
+    setProfile((prev) => {
+      const merged = { ...DEFAULT_PROFILE, ...prev, ...nextProfile };
+      writeStorageJson(PROFILE_STORAGE_KEY, merged);
+      return merged;
+    });
+  }, []);
+
   const openDirectPlayback = useCallback(
     async (item, options = {}) => {
       const reqId = ++playReqIdRef.current;
@@ -492,12 +680,29 @@ export default function App() {
       const tmdbId = item?.tmdb_id ?? item?.id;
       if (!tmdbId) return;
 
-      const hasSeasonVal =
-        options.season !== undefined && options.season !== null
-          ? true
-          : item?.season !== undefined && item?.season !== null;
-      const sn = media === 'tv' ? (hasSeasonVal ? Number(options.season ?? item.season) : 1) : 1;
-      const ep = media === 'tv' ? Number(options.episode ?? item?.episode ?? 1) || 1 : 1;
+      const rawSeason =
+        options.season !== undefined && options.season !== null && options.season !== ''
+          ? options.season
+          : item?.season;
+      const parsedSeason = Number(rawSeason);
+      const sn =
+        media === 'tv'
+          ? rawSeason !== undefined &&
+            rawSeason !== null &&
+            rawSeason !== '' &&
+            Number.isFinite(parsedSeason) &&
+            parsedSeason >= 0
+            ? parsedSeason
+            : 1
+          : 1;
+
+      const rawEp =
+        options.episode !== undefined && options.episode !== null && options.episode !== ''
+          ? options.episode
+          : item?.episode;
+      const parsedEp = Number(rawEp);
+      const ep = media === 'tv' ? (Number.isFinite(parsedEp) && parsedEp >= 1 ? parsedEp : 1) : 1;
+
       const lang = options.lang || item?.lang || defaultLang;
       const startAt = Number(options.startAt ?? 0) || 0;
       const epTitle =
@@ -526,11 +731,7 @@ export default function App() {
 
       let episodes = [];
       try {
-        const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), 900));
-        const seasonData = await Promise.race([
-          api.season(tmdbId, sn).catch(() => null),
-          timeoutPromise,
-        ]);
+        const seasonData = await api.season(tmdbId, sn, { timeoutMs: 900 }).catch(() => null);
         if (Array.isArray(seasonData?.episodes)) {
           episodes = seasonData.episodes;
         }
@@ -625,14 +826,16 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
-  const handleClearHistory = () => {
+  const handleClearHistory = useCallback(() => {
+    setLibrary((prev) => ({ ...prev, history: [] }));
     api
       .clearHistory()
       .then(() => refreshLibrary())
-      .catch(() => {});
-  };
+      .catch(() => refreshLibrary());
+  }, [refreshLibrary]);
 
-  const handlePlayChannel = (ch) => {
+  const handlePlayChannel = useCallback((ch) => {
+    playReqIdRef.current += 1;
     setPlayerSession({
       mode: 'live',
       tvSource: ch.source,
@@ -641,26 +844,29 @@ export default function App() {
       episode_title: `${ch.group} · En vivo`,
       lang: 'es-MX',
     });
-  };
+  }, []);
 
-  const handlePlayFromClip = (clip) => {
-    openDirectPlayback(clip, {
-      season: 1,
-      episode: 1,
-      lang: defaultLang,
-      startAt: 0,
-    });
-  };
+  const handlePlayFromClip = useCallback(
+    (clip) => {
+      openDirectPlayback(clip, {
+        season: 1,
+        episode: 1,
+        lang: defaultLang,
+        startAt: 0,
+      });
+    },
+    [defaultLang, openDirectPlayback]
+  );
 
   const hero = spotlights[spotlightIdx] || homeData?.hero;
   const heroLogo = hero?.logo_path && !failedLogos[hero.logo_path] ? hero.logo_path : '';
   const heroMobileBg = hero?.hero_poster_path || hero?.poster_path || hero?.backdrop_path || '';
   const heroDesktopBg = hero?.backdrop_path || hero?.hero_poster_path || hero?.poster_path || '';
-  const years = Array.from({ length: 30 }, (_, i) => String(new Date().getFullYear() - i));
 
   useEffect(() => {
     window.__aldenHandleBack = () => {
       if (playerSession) {
+        playReqIdRef.current += 1;
         setPlayerSession(null);
         refreshLibrary();
         return true;
@@ -690,10 +896,9 @@ export default function App() {
       delete window.__aldenHandleBack;
     };
   }, [playerSession, detailTarget, searchQuery, tab, refreshLibrary]);
-
   return (
     <div className="alden-shell has-bottom-nav">
-      <Navbar activeTab={tab} onNavigate={handleNavigate} />
+      <Navbar activeTab={tab} profile={profile} onNavigate={handleNavigate} />
 
       <main className="alden-main">
         {tab === 'search' ? (
@@ -1018,7 +1223,7 @@ export default function App() {
             )}
           </div>
         ) : ['movie', 'tv', 'anime', 'asia'].includes(tab) ? (
-          <div className={`page-pad ${['movie', 'tv', 'anime', 'asia'].includes(tab) ? 'has-top-pills' : ''}`}>
+          <div className="page-pad has-top-pills">
             <div className="page-header">
               <div>
                 <h1 className="page-title">
@@ -1187,6 +1392,7 @@ export default function App() {
         ) : tab === 'profile' || tab === 'library' ? (
           <LibraryView
             library={library}
+            profile={profile}
             onOpenTitle={(t) => setDetailTarget(t)}
             onClearHistory={handleClearHistory}
             onNavigate={handleNavigate}
@@ -1196,7 +1402,9 @@ export default function App() {
             health={health}
             languages={languages}
             defaultLang={defaultLang}
-            onDefaultLangChange={setDefaultLang}
+            onDefaultLangChange={handleDefaultLangChange}
+            onProfileChange={handleProfileChange}
+            onPreferencesChange={handlePreferencesChange}
           />
         )}
       </main>
@@ -1220,6 +1428,7 @@ export default function App() {
           onWatchlistChange={refreshLibrary}
           onLikesChange={refreshLibrary}
           onPlay={(session) => {
+            playReqIdRef.current += 1;
             setDetailTarget(null);
             setPlayerSession(session);
           }}
@@ -1230,12 +1439,15 @@ export default function App() {
         <PlayerModal
           session={playerSession}
           languages={languages}
+          preferences={preferences}
           onClose={() => {
+            playReqIdRef.current += 1;
             setPlayerSession(null);
             refreshLibrary();
           }}
           onProgressSaved={refreshLibrary}
           onPlayNext={(nextSess) => {
+            playReqIdRef.current += 1;
             setPlayerSession(nextSess);
             refreshLibrary();
           }}
@@ -1244,3 +1456,4 @@ export default function App() {
     </div>
   );
 }
+
