@@ -23,7 +23,13 @@ import { api } from '../lib/api.js';
 import { getNativeBridge, isTvMode } from '../lib/tvNav.js';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-const NEXT_EP_COUNTDOWN_SEC = 7;
+const DEFAULT_NEXT_EP_COUNTDOWN_SEC = 8;
+
+function clampCountdown(raw) {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return DEFAULT_NEXT_EP_COUNTDOWN_SEC;
+  return Math.min(30, Math.max(3, Math.round(num)));
+}
 
 function qualityTier(height = 0, width = 0) {
   const isLandscape = width >= height;
@@ -44,6 +50,23 @@ function labelForTier(tier) {
   return tier > 0 ? `${tier}p` : 'Auto';
 }
 
+function parsePreferredTier(prefQuality) {
+  const raw = String(prefQuality || '').trim().toLowerCase();
+  if (!raw || raw === 'auto') return 0;
+  const match = raw.match(/(\d{3,4})/);
+  return match ? Number(match[1]) : 0;
+}
+
+function pickPreferredQualityOption(options = [], prefQuality = 'auto') {
+  const targetTier = parsePreferredTier(prefQuality);
+  if (!targetTier || !options.length) return null;
+  const exact = options.find((opt) => opt.tier === targetTier);
+  if (exact) return exact;
+  const below = options.filter((opt) => opt.tier <= targetTier);
+  if (below.length) return below[0]; // options está ordenado descendente
+  return options[options.length - 1];
+}
+
 function buildQualityOptions(levels = []) {
   const byTier = new Map();
   levels.forEach((lvl, index) => {
@@ -61,6 +84,11 @@ function buildQualityOptions(levels = []) {
     }
   });
   return Array.from(byTier.values()).sort((a, b) => b.tier - a.tier);
+}
+
+function formatEpisodeLabel(season, episode, name = '') {
+  const prefix = Number(season) === 0 ? `ESP E${episode}` : `T${season}:E${episode}`;
+  return name ? `${prefix} · ${name}` : prefix;
 }
 
 function formatTime(rawSeconds) {
@@ -91,8 +119,7 @@ function resolveNextEpisode(activeSession) {
     const ne = activeSession.nextEpisode;
     const ns = Number(ne.season ?? currentSeason);
     const num = Number(ne.episode);
-    const epName = ne.name || '';
-    const epTitle = ne.episode_title || (epName ? `T${ns}:E${num} · ${epName}` : `T${ns}:E${num}`);
+    const epTitle = ne.episode_title || formatEpisodeLabel(ns, num, ne.name || '');
     return {
       ...activeSession,
       season: ns,
@@ -113,7 +140,7 @@ function resolveNextEpisode(activeSession) {
     if (next) {
       const ns = Number(next.season_number ?? currentSeason);
       const num = Number(next.episode_number);
-      const epTitle = next.name ? `T${ns}:E${num} · ${next.name}` : `T${ns}:E${num}`;
+      const epTitle = formatEpisodeLabel(ns, num, next.name || '');
       return {
         ...activeSession,
         season: ns,
@@ -130,7 +157,7 @@ function resolveNextEpisode(activeSession) {
     const nf = activeSession.nextSeasonFirstEpisode;
     const ns = Number(nf.season ?? currentSeason + 1);
     const num = Number(nf.episode || 1);
-    const epTitle = nf.episode_title || (nf.name ? `T${ns}:E${num} · ${nf.name}` : `T${ns}:E${num}`);
+    const epTitle = nf.episode_title || formatEpisodeLabel(ns, num, nf.name || '');
     return {
       ...activeSession,
       season: ns,
@@ -188,14 +215,20 @@ function SkipIcon({ direction = 'back' }) {
     </svg>
   );
 }
-
 export default function PlayerModal({
   session,
   languages,
+  preferences,
   onClose,
   onProgressSaved,
   onPlayNext,
 }) {
+  const autoplayEnabled = preferences?.autoplay_next !== false;
+  const autoplayCountdownSec = clampCountdown(preferences?.autoplay_countdown_sec);
+  const subsEnabledPref = Boolean(preferences?.subtitles_enabled);
+  const subLangPref = String(preferences?.subtitle_lang || '').trim().toLowerCase();
+  const preferredQuality = String(preferences?.quality || 'auto').trim().toLowerCase();
+
   const stageRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -219,7 +252,7 @@ export default function PlayerModal({
   const lockPillTimerRef = useRef(null);
   const brightnessDragRef = useRef(false);
 
-  const [lang, setLang] = useState(session.lang || 'es-MX');
+  const [lang, setLang] = useState(session.lang || preferences?.default_lang || 'es-MX');
   const [loading, setLoading] = useState(true);
   const [buffering, setBuffering] = useState(false);
   const [error, setError] = useState('');
@@ -258,6 +291,8 @@ export default function PlayerModal({
 
   const playbackRateRef = useRef(playbackRate);
   const isMutedRef = useRef(isMuted);
+  const preferredQualityRef = useRef(preferredQuality);
+  const subsPrefRef = useRef({ enabled: subsEnabledPref, lang: subLangPref });
 
   useEffect(() => {
     playbackRateRef.current = playbackRate;
@@ -273,12 +308,20 @@ export default function PlayerModal({
     }
   }, [isMuted]);
 
+  useEffect(() => {
+    preferredQualityRef.current = preferredQuality;
+  }, [preferredQuality]);
+
+  useEffect(() => {
+    subsPrefRef.current = { enabled: subsEnabledPref, lang: subLangPref };
+  }, [subsEnabledPref, subLangPref]);
+
   const incomingKey = getSessionKey(session);
   useEffect(() => {
     if (!session || incomingKey === lastSessionKeyRef.current) return;
     lastSessionKeyRef.current = incomingKey;
     setActiveSession(session);
-    setLang(session.lang || 'es-MX');
+    setLang(session.lang || preferences?.default_lang || 'es-MX');
     setExcluded([]);
     setNextCountdown(null);
     setAutoNextCancelled(false);
@@ -286,7 +329,7 @@ export default function PlayerModal({
     lastSavedRef.current = 0;
     lastSavedPosRef.current = -1;
     latestProgressRef.current = null;
-  }, [incomingKey, session]);
+  }, [incomingKey, preferences?.default_lang, session]);
 
   const isLive = activeSession.mode === 'live';
   const sessionMedia = activeSession.media;
@@ -349,7 +392,16 @@ export default function PlayerModal({
       }
     }
     return clearHideTimer;
-  }, [clearHideTimer, error, isPlaying, loading, openSheet, scheduleHideControls, scrubTime, useEmbed]);
+  }, [
+    clearHideTimer,
+    error,
+    isPlaying,
+    loading,
+    openSheet,
+    scheduleHideControls,
+    scrubTime,
+    useEmbed,
+  ]);
 
   const destroyHls = useCallback(() => {
     if (hlsRef.current) {
@@ -546,6 +598,9 @@ export default function PlayerModal({
     setActiveSubUrl('');
     if (isLive) return;
     let alive = true;
+    const prefLang = subsPrefRef.current.lang;
+    const reqLangs = Array.from(new Set(['es', 'en', ...(prefLang ? [prefLang] : [])])).join(',');
+
     api
       .subs({
         tmdbId: sessionTmdbId,
@@ -553,11 +608,23 @@ export default function PlayerModal({
         media: sessionMedia,
         season: sessionMedia === 'tv' ? sessionSeason : undefined,
         episode: sessionMedia === 'tv' ? sessionEpisode : undefined,
-        langs: 'es,en',
+        langs: reqLangs,
       })
       .then((res) => {
-        if (alive && res?.ok && Array.isArray(res.subs)) {
-          setSubsList(res.subs.slice(0, 12));
+        if (!alive || !res?.ok || !Array.isArray(res.subs)) return;
+        const list = res.subs.slice(0, 12);
+        setSubsList(list);
+        if (subsPrefRef.current.enabled && list.length > 0) {
+          const targetLang = subsPrefRef.current.lang;
+          const match = targetLang
+            ? list.find((s) =>
+                String(s.language || '').toLowerCase().startsWith(targetLang)
+              )
+            : list[0];
+          const chosen = match || list[0];
+          if (chosen?.file_id) {
+            setActiveSubUrl(`/api/subs/download?file_id=${chosen.file_id}`);
+          }
         }
       })
       .catch(() => {});
@@ -628,7 +695,12 @@ export default function PlayerModal({
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         const options = buildQualityOptions(hls.levels || []);
         setQualityLevels(options);
-        if (options.length === 1) {
+        const preferred = pickPreferredQualityOption(options, preferredQualityRef.current);
+        if (preferred) {
+          hls.currentLevel = preferred.index;
+          setSelectedQuality(preferred.index);
+          setActiveTier(preferred.tier);
+        } else if (options.length === 1) {
           setActiveTier(options[0].tier);
         } else if (hls.currentLevel >= 0 && hls.levels?.[hls.currentLevel]) {
           const cur = hls.levels[hls.currentLevel];
@@ -886,6 +958,7 @@ export default function PlayerModal({
     toggleFullscreen,
     useEmbed,
   ]);
+
   const handleStageTap = (e) => {
     if (openSheet) {
       setOpenSheet('');
@@ -926,7 +999,6 @@ export default function PlayerModal({
       revealControls();
     }
   };
-
   const updateBrightnessFromClientY = useCallback((clientY) => {
     const track = brightnessTrackRef.current;
     if (!track) return;
@@ -1123,8 +1195,8 @@ export default function PlayerModal({
             setIsPlaying(false);
             setControlsVisible(true);
             persistProgress(true);
-            if (nextEpisode && !autoNextCancelled) {
-              setNextCountdown(NEXT_EP_COUNTDOWN_SEC);
+            if (autoplayEnabled && nextEpisode && !autoNextCancelled) {
+              setNextCountdown(autoplayCountdownSec);
             }
           }}
         >
@@ -1466,7 +1538,8 @@ export default function PlayerModal({
               textOverflow: 'ellipsis',
             }}
           >
-            {nextEpisode.episode_title || `T${nextEpisode.season}:E${nextEpisode.episode}`}
+            {nextEpisode.episode_title ||
+              formatEpisodeLabel(nextEpisode.season, nextEpisode.episode)}
           </div>
           <div
             style={{
@@ -1481,8 +1554,8 @@ export default function PlayerModal({
             <div
               style={{
                 height: '100%',
-                width: `${Math.min(100, Math.max(0, ((NEXT_EP_COUNTDOWN_SEC - nextCountdown) / NEXT_EP_COUNTDOWN_SEC) * 100))}%`,
-                background: '#e50914',
+                width: `${Math.min(100, Math.max(0, ((autoplayCountdownSec - nextCountdown) / autoplayCountdownSec) * 100))}%`,
+                background: 'var(--accent-bright, #e50914)',
                 transition: 'width 0.9s linear',
               }}
             />
@@ -1501,7 +1574,7 @@ export default function PlayerModal({
                 padding: '8px 12px',
                 borderRadius: 999,
                 border: 'none',
-                background: '#e50914',
+                background: 'var(--accent-bright, #e50914)',
                 color: '#fff',
                 fontSize: '0.85rem',
                 fontWeight: 700,
@@ -1830,3 +1903,4 @@ export default function PlayerModal({
     </div>
   );
 }
+
