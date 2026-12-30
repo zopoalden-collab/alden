@@ -63,24 +63,37 @@ export const api = {
     request(`/api/tv/${encodeURIComponent(tvId)}/season/${encodeURIComponent(season)}`),
   languages: () => request('/api/languages'),
   providers: () => request('/api/providers'),
-  stream: ({ media, id, lang = 'es-MX', season = 1, episode = 1, imdbId = '', fresh = false, exclude = [] }) => {
+  stream: ({
+    media,
+    id,
+    lang = 'es-MX',
+    season = 1,
+    episode = 1,
+    imdbId = '',
+    fresh = false,
+    exclude = [],
+  }) => {
     const qs = new URLSearchParams({
       media,
       id: String(id),
       lang,
-      season: String(season),
-      episode: String(episode),
+      season: String(season ?? 1),
+      episode: String(episode ?? 1),
     });
     if (imdbId) qs.set('imdb_id', imdbId);
     if (fresh) qs.set('fresh', '1');
-    if (exclude.length) qs.set('exclude', exclude.join(','));
+    if (Array.isArray(exclude) && exclude.length) qs.set('exclude', exclude.join(','));
     return request(`/api/stream?${qs.toString()}`);
   },
   subs: ({ tmdbId, imdbId = '', media = 'movie', season, episode, langs = 'es,en' }) => {
     const qs = new URLSearchParams({ tmdb_id: String(tmdbId), media, langs });
     if (imdbId) qs.set('imdb_id', imdbId);
-    if (season) qs.set('season', String(season));
-    if (episode) qs.set('episode', String(episode));
+    if (season !== undefined && season !== null && season !== '') {
+      qs.set('season', String(season));
+    }
+    if (episode !== undefined && episode !== null && episode !== '') {
+      qs.set('episode', String(episode));
+    }
     return request(`/api/subs?${qs.toString()}`);
   },
   tvChannels: (refresh = false) => request(`/api/tv/channels${refresh ? '?refresh=1' : ''}`),
@@ -108,9 +121,12 @@ export const api = {
   clearHistory: (media = '', tmdbId = '') => {
     const qs = new URLSearchParams();
     if (media) qs.set('media', media);
-    if (tmdbId) qs.set('tmdb_id', String(tmdbId));
+    if (tmdbId !== '' && tmdbId !== null && tmdbId !== undefined) {
+      qs.set('tmdb_id', String(tmdbId));
+    }
     return request(`/api/library/history${qs.toString() ? `?${qs.toString()}` : ''}`, {
       method: 'DELETE',
     });
   },
 };
+
