@@ -4726,4 +4726,117 @@ body.is-profile-view .alden-nav {
   }
 }
 
+/* ── Temas dinámicos (Ajustes -> Tema visual) ─────────────── */
+:root,
+html[data-theme="obsidian"] {
+  --bg-canvas: #000000;
+  --bg: #050507;
+  --bg-surface: #111114;
+  --bg-chip: rgba(255, 255, 255, 0.06);
+  --bg-chip-hover: rgba(255, 255, 255, 0.12);
+  --line-subtle: rgba(255, 255, 255, 0.12);
+  --line-strong: rgba(255, 255, 255, 0.24);
+  --ink-primary: #f5f5f5;
+  --ink-secondary: rgba(255, 255, 255, 0.72);
+  --ink-muted: rgba(255, 255, 255, 0.52);
+
+  --accent: #e50914;
+  --accent-bright: #ff2e39;
+  --accent-soft: rgba(229, 9, 20, 0.18);
+  --accent-ring: rgba(229, 9, 20, 0.45);
+  --accent-ink: #ffffff;
+  --top-badge-bg: #e50914;
+  --hero-play-bg: #ffffff;
+  --hero-play-ink: #000000;
+}
+
+html[data-theme="midnight"] {
+  --bg-canvas: #04070f;
+  --bg: #060a14;
+  --bg-surface: #0d1424;
+  --bg-chip: rgba(120, 165, 255, 0.08);
+  --bg-chip-hover: rgba(120, 165, 255, 0.16);
+  --line-subtle: rgba(140, 180, 255, 0.14);
+  --line-strong: rgba(140, 180, 255, 0.28);
+
+  --accent: #3b82f6;
+  --accent-bright: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.2);
+  --accent-ring: rgba(59, 130, 246, 0.48);
+  --accent-ink: #ffffff;
+  --top-badge-bg: #2563eb;
+  --hero-play-bg: #ffffff;
+  --hero-play-ink: #04070f;
+}
+
+html[data-theme="cinema"] {
+  --bg-canvas: #080604;
+  --bg: #0a0806;
+  --bg-surface: #17130e;
+  --bg-chip: rgba(226, 162, 74, 0.1);
+  --bg-chip-hover: rgba(226, 162, 74, 0.18);
+  --line-subtle: rgba(226, 162, 74, 0.18);
+  --line-strong: rgba(226, 162, 74, 0.34);
+
+  --accent: #e2a24a;
+  --accent-bright: #f4be6c;
+  --accent-soft: rgba(226, 162, 74, 0.2);
+  --accent-ring: rgba(226, 162, 74, 0.45);
+  --accent-ink: #120f0b;
+  --top-badge-bg: #d98f2b;
+  --hero-play-bg: #f4be6c;
+  --hero-play-ink: #120f0b;
+}
+
+/* ── Sincronizar acentos de Perfil v3, Hero y Reproductor con el tema ── */
+html[data-theme] .alden-shell,
+html[data-theme] .alden-main,
+html[data-theme] .alden-footer {
+  background: var(--bg-canvas);
+}
+
+html[data-theme] .hero-scrim {
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0) 26%),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.56) 44%, rgba(0, 0, 0, 0.08) 100%),
+    linear-gradient(to top, var(--bg-canvas) 0%, rgba(0, 0, 0, 0.85) 18%, rgba(0, 0, 0, 0.28) 48%, transparent 76%);
+}
+
+html[data-theme] .profile-v3-avatar-ring,
+html[data-theme] .profile-v2-avatar-btn {
+  border-color: var(--accent);
+}
+
+html[data-theme] .profile-v3-stat-icon,
+html[data-theme] .profile-v2-stat-icon {
+  color: var(--accent-bright);
+}
+
+html[data-theme] .profile-v3-count-pill {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+
+html[data-theme] .profile-v3-play-circle,
+html[data-theme] .profile-v2-play-circle,
+html[data-theme] .profile-v3-progress-track span,
+html[data-theme] .profile-v2-progress-track span {
+  background: var(--accent);
+}
+
+html[data-theme] .profile-v3-play-circle {
+  box-shadow:
+    0 0 0 6px rgba(255, 255, 255, 0.14),
+    0 8px 24px var(--accent-ring);
+}
+
+html[data-theme] .nf-option-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+html[data-theme] .clip-preview-btn:hover .clip-play-circle {
+  background: var(--accent);
+}
+
 
