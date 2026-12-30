@@ -1,11 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
   Heart,
   Play,
   Plus,
+  RotateCcw,
   Send,
+  SkipForward,
   Volume2,
   X,
   Youtube,
@@ -14,6 +16,8 @@ import { api } from '../lib/api.js';
 import { isTvMode } from '../lib/tvNav.js';
 import PosterCard from './PosterCard.jsx';
 
+const PROGRESS_NEXT_THRESHOLD = 0.92;
+
 function formatRuntime(mins) {
   const m = Number(mins || 0);
   if (m <= 0) return '';
@@ -21,6 +25,86 @@ function formatRuntime(mins) {
   const h = Math.floor(m / 60);
   const rem = m % 60;
   return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
+}
+
+function getOrderedSeasons(seasons = []) {
+  if (!Array.isArray(seasons)) return [];
+  return [...seasons].sort((a, b) => {
+    const sa = Number(a?.season_number ?? 0);
+    const sb = Number(b?.season_number ?? 0);
+    const aSpecial = sa < 1 ? 1 : 0;
+    const bSpecial = sb < 1 ? 1 : 0;
+    if (aSpecial !== bSpecial) return aSpecial - bSpecial;
+    return sa - sb;
+  });
+}
+
+function formatSeasonLabel(s) {
+  const num = Number(s?.season_number ?? 0);
+  if (num === 0) {
+    const rawName = String(s?.name || '').trim();
+    if (!rawName || /^specials$/i.test(rawName)) {
+      return 'Especiales / OVAs';
+    }
+    return rawName;
+  }
+  return s?.name || `Temporada ${num}`;
+}
+
+function formatEpisodeCode(seasonNum, episodeNum) {
+  const sn = Number(seasonNum ?? 1);
+  const ep = Number(episodeNum ?? 1);
+  if (sn === 0) return `ESP E${ep}`;
+  return `T${sn}:E${ep}`;
+}
+
+function buildEpisodeTitle(seasonNum, ep) {
+  const epNum = Number(ep?.episode_number ?? 1);
+  const code = formatEpisodeCode(seasonNum, epNum);
+  const name = String(ep?.name || '').trim();
+  return name ? `${code} · ${name}` : code;
+}
+
+function findNextSeason(seasons, currentSeason) {
+  const cur = Number(currentSeason ?? 1);
+  if (cur < 1 || !Array.isArray(seasons)) return null;
+  const candidates = seasons
+    .filter((s) => Number(s?.season_number ?? 0) > cur && Number(s?.episode_count ?? 1) > 0)
+    .sort((a, b) => Number(a.season_number) - Number(b.season_number));
+  return candidates[0] || null;
+}
+
+function buildShareUrl(detail) {
+  try {
+    const origin = window.location.origin;
+    if (origin && origin !== 'null' && /^https?:\/\//i.test(origin)) {
+      const url = new URL('/', origin);
+      url.searchParams.set('media', detail.media);
+      url.searchParams.set('id', String(detail.id));
+      return url.toString();
+    }
+  } catch {
+    /* noop */
+  }
+  return `https://www.themoviedb.org/${detail.media}/${detail.id}`;
+}
+
+function copyTextFallback(text) {
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export default function DetailModal({
@@ -36,6 +120,10 @@ export default function DetailModal({
   const playBtnRef = useRef(null);
   const tabsRef = useRef(null);
   const modalRef = useRef(null);
+  const mountedRef = useRef(true);
+  const activeDetailIdRef = useRef(null);
+  const seasonCacheRef = useRef({});
+  const inFlightSeasonsRef = useRef(new Set());
 
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -43,15 +131,54 @@ export default function DetailModal({
   const [lang, setLang] = useState(defaultLang || 'es-MX');
   const [season, setSeason] = useState(1);
   const [episodes, setEpisodes] = useState([]);
+  const [seasonCache, setSeasonCache] = useState({});
   const [loadingSeason, setLoadingSeason] = useState(false);
   const [activeTab, setActiveTab] = useState('similar');
   const [playingTrailer, setPlayingTrailer] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const ensureSeasonLoaded = useCallback(async (tvId, seasonNum) => {
+    const key = `${tvId}:${seasonNum}`;
+    if (Object.prototype.hasOwnProperty.call(seasonCacheRef.current, key)) {
+      return seasonCacheRef.current[key];
+    }
+    if (inFlightSeasonsRef.current.has(key)) {
+      return null;
+    }
+    inFlightSeasonsRef.current.add(key);
+    try {
+      const data = await api.season(tvId, seasonNum);
+      const list = Array.isArray(data?.episodes) ? data.episodes : [];
+      if (mountedRef.current && activeDetailIdRef.current === tvId) {
+        seasonCacheRef.current[key] = list;
+        setSeasonCache((prev) => (prev[key] === list ? prev : { ...prev, [key]: list }));
+      }
+      return list;
+    } catch {
+      if (mountedRef.current && activeDetailIdRef.current === tvId) {
+        seasonCacheRef.current[key] = [];
+        setSeasonCache((prev) => (prev[key] ? prev : { ...prev, [key]: [] }));
+      }
+      return [];
+    } finally {
+      inFlightSeasonsRef.current.delete(key);
+    }
+  }, []);
+
+  useEffect(() => {
     const prevFocus = document.activeElement;
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        if (document.querySelector('.nf-player')) {
+          return;
+        }
         if (playingTrailer) {
           setPlayingTrailer(false);
         } else {
@@ -86,10 +213,15 @@ export default function DetailModal({
 
   useEffect(() => {
     let alive = true;
+    activeDetailIdRef.current = null;
+    seasonCacheRef.current = {};
+    inFlightSeasonsRef.current = new Set();
+
     setLoading(true);
     setError('');
     setDetail(null);
     setEpisodes([]);
+    setSeasonCache({});
     setPlayingTrailer(false);
     setCopied(false);
 
@@ -101,11 +233,17 @@ export default function DetailModal({
       .title(target.media, target.tmdb_id || target.id)
       .then((data) => {
         if (!alive) return;
+        activeDetailIdRef.current = data.id;
         setDetail(data);
         if (data.media === 'tv' && data.seasons?.length) {
-          const savedSeason = Number(data.progress?.season || 0);
-          const hasSaved = data.seasons.some((s) => s.season_number === savedSeason);
-          setSeason(hasSaved ? savedSeason : data.seasons[0].season_number || 1);
+          const ordered = getOrderedSeasons(data.seasons);
+          const hasSavedSeason =
+            data.progress?.season !== undefined && data.progress?.season !== null;
+          const savedSeason = hasSavedSeason ? Number(data.progress.season) : null;
+          const hasSaved =
+            savedSeason !== null &&
+            ordered.some((s) => Number(s.season_number) === savedSeason);
+          setSeason(hasSaved ? savedSeason : ordered[0].season_number ?? 1);
           setActiveTab('episodes');
         } else if (data.recommendations?.length) {
           setActiveTab('similar');
@@ -129,24 +267,220 @@ export default function DetailModal({
 
   useEffect(() => {
     if (!detail || detail.media !== 'tv') return;
+    const key = `${detail.id}:${season}`;
+    if (Object.prototype.hasOwnProperty.call(seasonCacheRef.current, key)) {
+      setEpisodes(seasonCacheRef.current[key]);
+      setLoadingSeason(false);
+      return;
+    }
+
     let alive = true;
     setLoadingSeason(true);
-    api
-      .season(detail.id, season)
-      .then((data) => {
-        if (alive) setEpisodes(data.episodes || []);
-      })
-      .catch(() => {
-        if (alive) setEpisodes([]);
-      })
-      .finally(() => {
-        if (alive) setLoadingSeason(false);
-      });
+    ensureSeasonLoaded(detail.id, season).then((list) => {
+      if (!alive || activeDetailIdRef.current !== detail.id) return;
+      if (Array.isArray(list)) {
+        setEpisodes(list);
+      } else if (Object.prototype.hasOwnProperty.call(seasonCacheRef.current, key)) {
+        setEpisodes(seasonCacheRef.current[key]);
+      }
+      setLoadingSeason(false);
+    });
     return () => {
       alive = false;
     };
-  }, [detail, season]);
+  }, [detail, ensureSeasonLoaded, season]);
 
+  const orderedSeasons = useMemo(
+    () => getOrderedSeasons(detail?.seasons || []),
+    [detail?.seasons]
+  );
+
+  const hasProgress = Boolean(detail?.progress && Number(detail.progress.duration || 0) > 0);
+  const progressPos = hasProgress ? Number(detail.progress.position || 0) : 0;
+  const progressDur = hasProgress ? Number(detail.progress.duration || 0) : 0;
+  const progressRatio = progressDur > 0 ? progressPos / progressDur : 0;
+  const isCompleted = hasProgress && progressRatio >= PROGRESS_NEXT_THRESHOLD;
+  const hasSavedSeasonVal =
+    detail?.progress?.season !== undefined && detail?.progress?.season !== null;
+  const progressSeason = hasSavedSeasonVal ? Number(detail.progress.season) : null;
+  const progressEpisode = Number(detail?.progress?.episode || 0);
+
+  useEffect(() => {
+    if (!detail || detail.media !== 'tv' || !isCompleted || progressSeason === null) return;
+    const curKey = `${detail.id}:${progressSeason}`;
+    if (!Object.prototype.hasOwnProperty.call(seasonCacheRef.current, curKey)) {
+      ensureSeasonLoaded(detail.id, progressSeason);
+      return;
+    }
+    const eps = seasonCacheRef.current[curKey] || [];
+    const hasLaterInSeason = eps.some((ep) => Number(ep.episode_number || 0) > progressEpisode);
+    if (!hasLaterInSeason) {
+      const nextSeasonMeta = findNextSeason(detail.seasons, progressSeason);
+      if (nextSeasonMeta) {
+        ensureSeasonLoaded(detail.id, nextSeasonMeta.season_number);
+      }
+    }
+  }, [detail, ensureSeasonLoaded, isCompleted, progressEpisode, progressSeason, seasonCache]);
+
+  const smartNextEpisode = useMemo(() => {
+    if (!detail || detail.media !== 'tv' || !isCompleted || progressSeason === null || progressEpisode <= 0) {
+      return null;
+    }
+    const curKey = `${detail.id}:${progressSeason}`;
+    const curEps = seasonCache[curKey];
+
+    if (Array.isArray(curEps) && curEps.length > 0) {
+      const sorted = [...curEps].sort(
+        (a, b) => Number(a.episode_number || 0) - Number(b.episode_number || 0)
+      );
+      const nextInSeason = sorted.find(
+        (ep) => Number(ep.episode_number || 0) > progressEpisode
+      );
+      if (nextInSeason) {
+        return {
+          season: progressSeason,
+          episode: Number(nextInSeason.episode_number),
+          name: nextInSeason.name || '',
+          episode_title: buildEpisodeTitle(progressSeason, nextInSeason),
+          still_path: nextInSeason.still_path || '',
+          episodes: sorted,
+        };
+      }
+
+      const nextSeasonMeta = findNextSeason(detail.seasons, progressSeason);
+      if (nextSeasonMeta) {
+        const ns = Number(nextSeasonMeta.season_number);
+        const nextEps = seasonCache[`${detail.id}:${ns}`];
+        const firstEp =
+          Array.isArray(nextEps) && nextEps.length > 0
+            ? [...nextEps].sort((a, b) => Number(a.episode_number || 0) - Number(b.episode_number || 0))[0]
+            : null;
+        return {
+          season: ns,
+          episode: Number(firstEp?.episode_number || 1),
+          name: firstEp?.name || '',
+          episode_title: firstEp
+            ? buildEpisodeTitle(ns, firstEp)
+            : formatEpisodeCode(ns, 1),
+          still_path: firstEp?.still_path || '',
+          episodes: Array.isArray(nextEps) ? nextEps : [],
+        };
+      }
+      return null;
+    }
+
+    const curSeasonMeta = (detail.seasons || []).find(
+      (s) => Number(s.season_number) === progressSeason
+    );
+    if (curSeasonMeta && progressEpisode < Number(curSeasonMeta.episode_count || 0)) {
+      const nextNum = progressEpisode + 1;
+      return {
+        season: progressSeason,
+        episode: nextNum,
+        name: '',
+        episode_title: formatEpisodeCode(progressSeason, nextNum),
+        still_path: '',
+        episodes: [],
+      };
+    }
+
+    const nextSeasonMeta = findNextSeason(detail.seasons, progressSeason);
+    if (nextSeasonMeta) {
+      const ns = Number(nextSeasonMeta.season_number);
+      return {
+        season: ns,
+        episode: 1,
+        name: '',
+        episode_title: formatEpisodeCode(ns, 1),
+        still_path: '',
+        episodes: [],
+      };
+    }
+
+    return null;
+  }, [detail, isCompleted, progressEpisode, progressSeason, seasonCache]);
+
+  const buildPlayPayload = ({ seasonNum, epNum, epObj = null, seasonEps = [], startAt = 0 }) => {
+    const base = {
+      media: detail.media,
+      tmdb_id: detail.id,
+      imdb_id: detail.imdb_id || '',
+      title: detail.title,
+      poster_path: detail.poster_path,
+      backdrop_path: detail.backdrop_path,
+      lang,
+      startAt: Number(startAt || 0),
+    };
+
+    if (detail.media !== 'tv') {
+      return {
+        ...base,
+        episode_title: '',
+        season: 1,
+        episode: 1,
+      };
+    }
+
+    const sn = Number(seasonNum ?? 1);
+    const num = Number(epNum ?? 1);
+    const sorted = [...(Array.isArray(seasonEps) ? seasonEps : [])].sort(
+      (a, b) => Number(a.episode_number || 0) - Number(b.episode_number || 0)
+    );
+    const currentEpObj =
+      epObj || sorted.find((e) => Number(e.episode_number) === num) || null;
+    const epTitle = currentEpObj
+      ? buildEpisodeTitle(sn, currentEpObj)
+      : formatEpisodeCode(sn, num);
+
+    const nextInSeason = sorted.find(
+      (e) => Number(e.episode_number || 0) > num
+    );
+
+    let nextEpisode = null;
+    let nextSeasonFirstEpisode = null;
+
+    if (nextInSeason) {
+      nextEpisode = {
+        season: sn,
+        episode: Number(nextInSeason.episode_number),
+        name: nextInSeason.name || '',
+        episode_title: buildEpisodeTitle(sn, nextInSeason),
+        still_path: nextInSeason.still_path || '',
+      };
+    } else {
+      const nextSeasonMeta = findNextSeason(detail.seasons, sn);
+      if (nextSeasonMeta) {
+        const ns = Number(nextSeasonMeta.season_number);
+        const cachedNext = seasonCacheRef.current[`${detail.id}:${ns}`];
+        const firstNext =
+          Array.isArray(cachedNext) && cachedNext.length > 0
+            ? [...cachedNext].sort(
+                (a, b) => Number(a.episode_number || 0) - Number(b.episode_number || 0)
+              )[0]
+            : null;
+        nextSeasonFirstEpisode = {
+          season: ns,
+          episode: Number(firstNext?.episode_number || 1),
+          name: firstNext?.name || '',
+          episode_title: firstNext
+            ? buildEpisodeTitle(ns, firstNext)
+            : formatEpisodeCode(ns, 1),
+          still_path: firstNext?.still_path || '',
+          episodes: Array.isArray(cachedNext) ? cachedNext : [],
+        };
+      }
+    }
+
+    return {
+      ...base,
+      season: sn,
+      episode: num,
+      episode_title: epTitle,
+      episodes: sorted,
+      nextEpisode,
+      nextSeasonFirstEpisode,
+    };
+  };
   const buildLibraryPayload = () => ({
     media: detail.media,
     tmdb_id: detail.id,
@@ -159,9 +493,12 @@ export default function DetailModal({
 
   const handleToggleWatchlist = async () => {
     if (!detail) return;
+    const targetId = detail.id;
     try {
       const res = await api.toggleWatchlist(buildLibraryPayload());
-      setDetail((prev) => (prev ? { ...prev, in_watchlist: Boolean(res?.saved) } : prev));
+      setDetail((prev) =>
+        prev && prev.id === targetId ? { ...prev, in_watchlist: Boolean(res?.saved) } : prev
+      );
       onWatchlistChange?.();
     } catch {
       /* noop */
@@ -170,10 +507,13 @@ export default function DetailModal({
 
   const handleToggleLike = async () => {
     if (!detail || typeof api.toggleLike !== 'function') return;
+    const targetId = detail.id;
     try {
       const res = await api.toggleLike(buildLibraryPayload());
       const liked = Boolean(res?.saved ?? res?.liked);
-      setDetail((prev) => (prev ? { ...prev, in_likes: liked } : prev));
+      setDetail((prev) =>
+        prev && prev.id === targetId ? { ...prev, in_likes: liked } : prev
+      );
       if (onLikesChange) {
         onLikesChange();
       } else {
@@ -186,21 +526,51 @@ export default function DetailModal({
 
   const handlePlayMain = () => {
     if (!detail) return;
-    const ep = detail.media === 'tv' ? detail.progress?.episode || 1 : 1;
-    const sn = detail.media === 'tv' ? detail.progress?.season || season || 1 : 1;
-    onPlay({
-      media: detail.media,
-      tmdb_id: detail.id,
-      imdb_id: detail.imdb_id || '',
-      title: detail.title,
-      episode_title: '',
-      poster_path: detail.poster_path,
-      backdrop_path: detail.backdrop_path,
-      season: sn,
-      episode: ep,
-      lang,
-      startAt: detail.progress?.position || 0,
-    });
+    if (detail.media !== 'tv') {
+      onPlay(
+        buildPlayPayload({
+          startAt: isCompleted ? 0 : progressPos,
+        })
+      );
+      return;
+    }
+
+    if (smartNextEpisode) {
+      const eps =
+        smartNextEpisode.episodes?.length > 0
+          ? smartNextEpisode.episodes
+          : seasonCacheRef.current[`${detail.id}:${smartNextEpisode.season}`] || [];
+      onPlay(
+        buildPlayPayload({
+          seasonNum: smartNextEpisode.season,
+          epNum: smartNextEpisode.episode,
+          epObj: {
+            episode_number: smartNextEpisode.episode,
+            name: smartNextEpisode.name,
+            still_path: smartNextEpisode.still_path,
+          },
+          seasonEps: eps,
+          startAt: 0,
+        })
+      );
+      return;
+    }
+
+    const fallbackSeason = orderedSeasons[0]?.season_number ?? season ?? 1;
+    const sn = hasSavedSeasonVal ? progressSeason : fallbackSeason;
+    const ep = progressEpisode > 0 ? progressEpisode : 1;
+    const cachedEps =
+      seasonCacheRef.current[`${detail.id}:${sn}`] || (sn === season ? episodes : []);
+    const startAt = isCompleted ? 0 : progressPos;
+
+    onPlay(
+      buildPlayPayload({
+        seasonNum: sn,
+        epNum: ep,
+        seasonEps: cachedEps,
+        startAt,
+      })
+    );
   };
 
   const handleBannerPlay = () => {
@@ -223,19 +593,31 @@ export default function DetailModal({
   const handleShare = async () => {
     if (!detail) return;
     const shareText = `${detail.title}${detail.year ? ` (${detail.year})` : ''}`;
-    const shareUrl = `https://www.themoviedb.org/${detail.media}/${detail.id}`;
+    const shareUrl = buildShareUrl(detail);
     try {
       if (navigator.share) {
         await navigator.share({ title: detail.title, text: shareText, url: shareUrl });
         return;
       }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+    const textToCopy = `${shareText} · ${shareUrl}`;
+    let ok = false;
+    try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(`${shareText} · ${shareUrl}`);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2200);
+        await navigator.clipboard.writeText(textToCopy);
+        ok = true;
       }
     } catch {
-      /* noop */
+      ok = false;
+    }
+    if (!ok) {
+      ok = copyTextFallback(textToCopy);
+    }
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2200);
     }
   };
 
@@ -259,7 +641,7 @@ export default function DetailModal({
 
   const tabs = detail
     ? [
-        ...(detail.media === 'tv' && detail.seasons?.length > 0
+        ...(detail.media === 'tv' && orderedSeasons.length > 0
           ? [{ id: 'episodes', label: 'Episodios' }]
           : []),
         ...(detail.recommendations?.length > 0
@@ -273,6 +655,36 @@ export default function DetailModal({
           : []),
       ]
     : [];
+
+  let mainBtnLabel = 'Reproducir';
+  let MainBtnIcon = Play;
+  if (detail) {
+    if (detail.media === 'tv') {
+      if (smartNextEpisode) {
+        mainBtnLabel = `Siguiente: ${formatEpisodeCode(
+          smartNextEpisode.season,
+          smartNextEpisode.episode
+        )}`;
+        MainBtnIcon = SkipForward;
+      } else if (isCompleted && progressEpisode > 0) {
+        mainBtnLabel = `Volver a ver ${formatEpisodeCode(
+          progressSeason ?? season,
+          progressEpisode
+        )}`;
+        MainBtnIcon = RotateCcw;
+      } else if (progressPos > 30 && progressEpisode > 0) {
+        mainBtnLabel = `Continuar ${formatEpisodeCode(
+          progressSeason ?? season,
+          progressEpisode
+        )}`;
+      }
+    } else if (isCompleted) {
+      mainBtnLabel = 'Volver a ver';
+      MainBtnIcon = RotateCcw;
+    } else if (progressPos > 30) {
+      mainBtnLabel = 'Continuar viendo';
+    }
+  }
 
   return (
     <div className="modal-backdrop detail-backdrop" onClick={onClose} role="dialog" aria-modal="true">
@@ -359,7 +771,7 @@ export default function DetailModal({
 
             <div className="detail-body">
               <div className="detail-brand-kicker">
-                <img src="/alden-mark.svg" alt="" className="detail-kicker-mark" />
+                <img src="/alden-mark.png" alt="" className="detail-kicker-mark" />
                 <span>{mediaLabel}</span>
               </div>
 
@@ -383,12 +795,8 @@ export default function DetailModal({
                   className="btn detail-btn-play"
                   onClick={handlePlayMain}
                 >
-                  <Play size={18} fill="currentColor" />
-                  {detail.progress?.position > 30
-                    ? detail.media === 'tv' && detail.progress?.episode
-                      ? `Continuar T${detail.progress.season || 1}:E${detail.progress.episode}`
-                      : 'Continuar viendo'
-                    : 'Reproducir'}
+                  <MainBtnIcon size={18} fill={MainBtnIcon === RotateCcw ? 'none' : 'currentColor'} />
+                  {mainBtnLabel}
                 </button>
 
                 <label className="detail-audio-bar">
@@ -504,9 +912,9 @@ export default function DetailModal({
                             onChange={(e) => setSeason(Number(e.target.value))}
                             aria-label="Seleccionar temporada"
                           >
-                            {detail.seasons.map((s) => (
+                            {orderedSeasons.map((s) => (
                               <option key={s.season_number} value={s.season_number}>
-                                {s.name} ({s.episode_count} ep.)
+                                {formatSeasonLabel(s)} ({s.episode_count} ep.)
                               </option>
                             ))}
                           </select>
@@ -525,22 +933,25 @@ export default function DetailModal({
                             {episodes.map((ep) => {
                               const thumb = ep.still_path || detail.backdrop_path || detail.poster_path;
                               const isCurrent =
-                                Number(detail.progress?.season || 0) === season &&
-                                Number(detail.progress?.episode || 0) === ep.episode_number;
+                                hasSavedSeasonVal &&
+                                progressEpisode > 0 &&
+                                progressSeason === Number(season) &&
+                                progressEpisode === Number(ep.episode_number);
+                              const epDone = isCurrent && isCompleted;
                               const pct =
-                                isCurrent && detail.progress?.duration > 0
-                                  ? Math.min(
-                                      100,
-                                      Math.max(
-                                        4,
-                                        Math.round((detail.progress.position / detail.progress.duration) * 100)
+                                isCurrent && progressDur > 0
+                                  ? epDone
+                                    ? 100
+                                    : Math.min(
+                                        100,
+                                        Math.max(4, Math.round((progressPos / progressDur) * 100))
                                       )
-                                    )
                                   : 0;
                               const epMeta = [
-                                `E${ep.episode_number}`,
-                                `T${season}`,
+                                season === 0 ? `ESP · E${ep.episode_number}` : `E${ep.episode_number}`,
+                                season === 0 ? '' : `T${season}`,
                                 ep.runtime > 0 ? formatRuntime(ep.runtime) : '',
+                                epDone ? 'Visto' : '',
                               ]
                                 .filter(Boolean)
                                 .join(' · ');
@@ -551,19 +962,15 @@ export default function DetailModal({
                                   type="button"
                                   className={`detail-episode-row ${isCurrent ? 'is-current' : ''}`}
                                   onClick={() =>
-                                    onPlay({
-                                      media: 'tv',
-                                      tmdb_id: detail.id,
-                                      imdb_id: detail.imdb_id || '',
-                                      title: detail.title,
-                                      episode_title: `T${season} E${ep.episode_number} · ${ep.name}`,
-                                      poster_path: detail.poster_path,
-                                      backdrop_path: detail.backdrop_path,
-                                      season,
-                                      episode: ep.episode_number,
-                                      lang,
-                                      startAt: isCurrent ? detail.progress?.position || 0 : 0,
-                                    })
+                                    onPlay(
+                                      buildPlayPayload({
+                                        seasonNum: season,
+                                        epNum: ep.episode_number,
+                                        epObj: ep,
+                                        seasonEps: episodes,
+                                        startAt: isCurrent && !epDone && progressPos > 30 ? progressPos : 0,
+                                      })
+                                    )
                                   }
                                 >
                                   <div className="detail-ep-thumb">
@@ -680,4 +1087,3 @@ export default function DetailModal({
     </div>
   );
 }
-
