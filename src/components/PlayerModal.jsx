@@ -63,7 +63,7 @@ function pickPreferredQualityOption(options = [], prefQuality = 'auto') {
   const exact = options.find((opt) => opt.tier === targetTier);
   if (exact) return exact;
   const below = options.filter((opt) => opt.tier <= targetTier);
-  if (below.length) return below[0]; // options está ordenado descendente
+  if (below.length) return below[0];
   return options[options.length - 1];
 }
 
@@ -215,6 +215,7 @@ function SkipIcon({ direction = 'back' }) {
     </svg>
   );
 }
+
 export default function PlayerModal({
   session,
   languages,
@@ -263,6 +264,7 @@ export default function PlayerModal({
   const [useEmbed, setUseEmbed] = useState(false);
   const [excluded, setExcluded] = useState([]);
   const [subsList, setSubsList] = useState([]);
+  const [subsLoading, setSubsLoading] = useState(false);
   const [activeSubUrl, setActiveSubUrl] = useState('');
 
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -593,11 +595,11 @@ export default function PlayerModal({
     loadStream(lang, []);
   }, [lang, loadStream]);
 
-  useEffect(() => {
+  const loadSubs = useCallback(() => {
     setSubsList([]);
     setActiveSubUrl('');
     if (isLive) return;
-    let alive = true;
+    setSubsLoading(true);
     const prefLang = subsPrefRef.current.lang;
     const reqLangs = Array.from(new Set(['es', 'en', ...(prefLang ? [prefLang] : [])])).join(',');
 
@@ -611,7 +613,7 @@ export default function PlayerModal({
         langs: reqLangs,
       })
       .then((res) => {
-        if (!alive || !res?.ok || !Array.isArray(res.subs)) return;
+        if (!res?.ok || !Array.isArray(res.subs)) return;
         const list = res.subs.slice(0, 12);
         setSubsList(list);
         if (subsPrefRef.current.enabled && list.length > 0) {
@@ -627,11 +629,21 @@ export default function PlayerModal({
           }
         }
       })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
+      .catch(() => {})
+      .finally(() => setSubsLoading(false));
   }, [isLive, sessionEpisode, sessionImdbId, sessionMedia, sessionSeason, sessionTmdbId]);
+
+  useEffect(() => {
+    loadSubs();
+  }, [loadSubs]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !video.textTracks) return;
+    for (let i = 0; i < video.textTracks.length; i += 1) {
+      video.textTracks[i].mode = activeSubUrl ? 'showing' : 'hidden';
+    }
+  }, [activeSubUrl, sources, activeIdx]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -684,7 +696,14 @@ export default function PlayerModal({
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: isLive,
-        backBufferLength: 90,
+        backBufferLength: 60,
+        maxBufferLength: 20,
+        startFragPrefetch: true,
+        manifestLoadingTimeOut: 6000,
+        levelLoadingTimeOut: 6000,
+        fragLoadingTimeOut: 8000,
+        manifestLoadingMaxRetry: 1,
+        fragLoadingMaxRetry: 2,
         capLevelToPlayerSize: false,
         startLevel: -1,
         abrEwmaDefaultEstimate: 5000000,
@@ -999,13 +1018,14 @@ export default function PlayerModal({
       revealControls();
     }
   };
+
   const updateBrightnessFromClientY = useCallback((clientY) => {
     const track = brightnessTrackRef.current;
     if (!track) return;
     const rect = track.getBoundingClientRect();
     if (!rect.height) return;
     const ratio = 1 - Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
-    const next = 0.25 + ratio * 1.0; // 25% .. 125%
+    const next = 0.25 + ratio * 1.0;
     setBrightness(next);
   }, []);
 
@@ -1166,6 +1186,8 @@ export default function PlayerModal({
           className="nf-video"
           style={{ filter: `brightness(${brightness})` }}
           playsInline
+          preload="auto"
+          crossOrigin="anonymous"
           tabIndex={0}
           onLoadedMetadata={(e) => {
             syncVideoQuality();
@@ -1852,46 +1874,61 @@ export default function PlayerModal({
                   )}
                 </div>
 
-                {!isLive && subsList.length > 0 && (
+                {!isLive && (
                   <div className="nf-sheet-section">
                     <div className="nf-sheet-label">
                       <Subtitles size={14} />
                       Subtítulos
                     </div>
                     <div className="nf-sheet-options">
-                      <button
-                        type="button"
-                        className={`nf-option-btn ${activeSubUrl === '' ? 'active' : ''}`}
-                        onClick={() => {
-                          setActiveSubUrl('');
-                          showHud('Subtítulos desactivados');
-                          setOpenSheet('');
-                          revealControls();
-                        }}
-                      >
-                        <span>Desactivados</span>
-                        {activeSubUrl === '' && <Check size={16} />}
-                      </button>
-                      {subsList.map((s) => {
-                        const subUrl = `/api/subs/download?file_id=${s.file_id}`;
-                        const active = activeSubUrl === subUrl;
-                        return (
+                      {subsLoading ? (
+                        <div className="nf-sheet-meta">Buscando subtítulos…</div>
+                      ) : subsList.length === 0 ? (
+                        <button
+                          type="button"
+                          className="nf-option-btn nf-option-action"
+                          onClick={loadSubs}
+                        >
+                          <span>Sin subtítulos (Reintentar)</span>
+                          <RefreshCw size={15} />
+                        </button>
+                      ) : (
+                        <>
                           <button
-                            key={s.file_id}
                             type="button"
-                            className={`nf-option-btn ${active ? 'active' : ''}`}
+                            className={`nf-option-btn ${activeSubUrl === '' ? 'active' : ''}`}
                             onClick={() => {
-                              setActiveSubUrl(subUrl);
-                              showHud(`Subtítulos: ${s.label || s.language}`);
+                              setActiveSubUrl('');
+                              showHud('Subtítulos desactivados');
                               setOpenSheet('');
                               revealControls();
                             }}
                           >
-                            <span>{s.label || s.language}</span>
-                            {active && <Check size={16} />}
+                            <span>Desactivados</span>
+                            {activeSubUrl === '' && <Check size={16} />}
                           </button>
-                        );
-                      })}
+                          {subsList.map((s) => {
+                            const subUrl = `/api/subs/download?file_id=${s.file_id}`;
+                            const active = activeSubUrl === subUrl;
+                            return (
+                              <button
+                                key={s.file_id}
+                                type="button"
+                                className={`nf-option-btn ${active ? 'active' : ''}`}
+                                onClick={() => {
+                                  setActiveSubUrl(subUrl);
+                                  showHud(`Subtítulos: ${s.label || s.language}`);
+                                  setOpenSheet('');
+                                  revealControls();
+                                }}
+                              >
+                                <span>{s.label || s.language}</span>
+                                {active && <Check size={16} />}
+                              </button>
+                            );
+                          })}
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1903,4 +1940,3 @@ export default function PlayerModal({
     </div>
   );
 }
-
