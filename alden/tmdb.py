@@ -543,6 +543,8 @@ def _discover_provider(
 
     alt = _fetch_with_fallbacks(extra_attempts, min_items=min_items)
     return alt if len(alt) > len(cards) else cards
+
+
 def _build_home_payload() -> Dict[str, Any]:
     # Definición de consultas base en paralelo para un inicio rápido y variado
     specs: List[Tuple[str, str, Dict[str, Any], str]] = [
@@ -676,18 +678,18 @@ def _build_home_payload() -> Dict[str, Any]:
 
     row_defs: List[Tuple[str, str, str, Optional[Dict[str, str]], List[Dict[str, Any]], int]] = [
         ("new_popular", "Nuevo y popular", "standard", {"tab": "new_popular"}, results_map.get("now_playing") or trending_week, 18),
-        ("prime_movies", "Prime Video · Películas", "standard", None, results_map.get("prime_movies") or [], 18),
-        ("prime_tv", "Prime Video · Series", "standard", None, results_map.get("prime_tv") or [], 18),
-        ("disney_movies", "Disney+ · Películas", "standard", None, results_map.get("disney_movies") or [], 18),
-        ("disney_tv", "Disney+ · Series", "standard", None, results_map.get("disney_tv") or [], 18),
-        ("netflix_tv", "Netflix · Series", "standard", None, results_map.get("netflix_tv") or [], 18),
-        ("netflix_movies", "Netflix · Películas", "standard", None, results_map.get("netflix_movies") or [], 18),
-        ("max_tv", "Max · Series", "standard", None, results_map.get("max_tv") or [], 18),
-        ("max_movies", "Max · Películas", "standard", None, results_map.get("max_movies") or [], 18),
-        ("apple_tv", "Apple TV+", "standard", None, apple_tv_items, 18),
-        ("paramount_plus", "Paramount+", "standard", None, paramount_items, 18),
-        ("crunchyroll_anime", "Crunchyroll · Anime", "standard", {"tab": "anime"}, results_map.get("crunchyroll_anime") or [], 18),
-        ("vix_es", "ViX · En español", "standard", None, vix_items, 18),
+        ("prime_movies", "Noche de película", "standard", None, results_map.get("prime_movies") or [], 18),
+        ("prime_tv", "Drama y suspenso", "standard", None, results_map.get("prime_tv") or [], 18),
+        ("disney_movies", "Éxitos para todos", "standard", None, results_map.get("disney_movies") or [], 18),
+        ("disney_tv", "Comedia y misterio", "standard", None, results_map.get("disney_tv") or [], 18),
+        ("netflix_tv", "Para maratonear", "standard", None, results_map.get("netflix_tv") or [], 18),
+        ("netflix_movies", "Novedades en Alden", "standard", None, results_map.get("netflix_movies") or [], 18),
+        ("max_tv", "Series épicas", "standard", None, results_map.get("max_tv") or [], 18),
+        ("max_movies", "Aclamadas por la crítica", "standard", None, results_map.get("max_movies") or [], 18),
+        ("apple_tv", "Selección Alden", "standard", None, apple_tv_items, 18),
+        ("paramount_plus", "Favoritas del público", "standard", None, paramount_items, 18),
+        ("crunchyroll_anime", "Zona Anime", "standard", {"tab": "anime"}, results_map.get("crunchyroll_anime") or [], 18),
+        ("vix_es", "En tu idioma", "standard", None, vix_items, 18),
         ("movies", "Películas populares", "standard", {"tab": "movie"}, results_map.get("movies_pop") or [], 18),
         ("latam_tv", "Series latinoamericanas", "standard", None, results_map.get("latam_tv") or [], 18),
         ("thriller", "Películas de suspense", "standard", {"tab": "movie", "genre": "53"}, results_map.get("thriller") or [], 18),
@@ -706,7 +708,7 @@ def _build_home_payload() -> Dict[str, Any]:
         ("kmovies", "Películas coreanas", "standard", None, results_map.get("kmovies") or [], 18),
         ("asian_movies", "Cine asiático", "standard", None, results_map.get("asian_movies") or [], 18),
         ("series", "Series destacadas", "standard", {"tab": "tv"}, results_map.get("tv_pop") or [], 18),
-        ("top", "Aclamadas por la crítica", "standard", {"tab": "movie", "sort": "vote_average.desc"}, results_map.get("movies_top") or [], 18),
+        ("top", "Mejor clasificadas", "standard", {"tab": "movie", "sort": "vote_average.desc"}, results_map.get("movies_top") or [], 18),
     ]
 
     rows: List[Dict[str, Any]] = []
@@ -1192,3 +1194,4 @@ def get_season_episodes(tmdb_id: str, season: Any) -> Dict[str, Any]:
         "name": _format_season_name(sn, data.get("name") or ""),
         "episodes": episodes,
     }
+
