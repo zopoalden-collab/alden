@@ -4839,4 +4839,51 @@ html[data-theme] .clip-preview-btn:hover .clip-play-circle {
   background: var(--accent);
 }
 
+/* ── Ajuste de jerarquía visual del Hero (estilo Netflix) ──── */
+.hero {
+  min-height: min(82svh, 760px);
+  padding-bottom: 22px;
+}
+
+.hero-backdrop {
+  background-position: center 15%;
+}
+
+.hero-scrim {
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0) 24%),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.35) 45%, rgba(0, 0, 0, 0) 100%),
+    linear-gradient(to top, var(--bg-canvas, #000000) 0%, rgba(0, 0, 0, 0.88) 14%, rgba(0, 0, 0, 0.42) 34%, rgba(0, 0, 0, 0) 64%);
+}
+
+@media (max-width: 720px) {
+  .hero {
+    min-height: min(80svh, 680px);
+    padding-bottom: 20px;
+  }
+
+  .hero-backdrop {
+    background-position: center top;
+  }
+
+  .hero-scrim {
+    background:
+      linear-gradient(to bottom, rgba(0, 0, 0, 0.58) 0%, rgba(0, 0, 0, 0) 22%),
+      linear-gradient(to top, var(--bg-canvas, #000000) 0%, rgba(0, 0, 0, 0.9) 14%, rgba(0, 0, 0, 0.45) 36%, rgba(0, 0, 0, 0) 62%);
+  }
+
+  .hero-logo {
+    max-width: 68vw;
+    max-height: 82px;
+    margin-bottom: 6px;
+  }
+
+  .hero-kicker {
+    margin-bottom: 6px;
+  }
+
+  .hero-genres {
+    margin-bottom: 12px;
+  }
+}
 
