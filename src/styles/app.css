@@ -3693,9 +3693,66 @@
   background: rgba(255, 255, 255, 0.08);
 }
 
-/* ── Modo Android TV (10-foot UI & overscan seguro) ────────── */
+/* ── Modo Android TV (10-foot UI, overscan seguro y MÁXIMA FLUIDEZ) ── */
 html.tv-mode {
   font-size: 18px;
+}
+
+/* Quita desenfoques pesados que congelan el GPU en TV Box / Android TV */
+html.tv-mode *,
+html.tv-mode *::before,
+html.tv-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.tv-mode .profile-v3-banner-lights {
+  filter: none !important;
+  opacity: 0.55;
+}
+
+/* Quita animaciones y transiciones pesadas al moverse con el control */
+html.tv-mode .alden-main > * {
+  animation: none !important;
+}
+
+html.tv-mode .poster-card,
+html.tv-mode .poster-media,
+html.tv-mode .poster-media img,
+html.tv-mode .tv-card,
+html.tv-mode .nav-pill,
+html.tv-mode .btn,
+html.tv-mode .chip,
+html.tv-mode .bottom-nav-item,
+html.tv-mode .clip-preview-btn img,
+html.tv-mode .clip-play-circle {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* Evita que el navegador recalcule toda la pantalla al hacer scroll en una fila */
+html.tv-mode .row-section,
+html.tv-mode .row-scroll,
+html.tv-mode .poster-grid,
+html.tv-mode .tv-grid {
+  contain: layout style;
+}
+
+/* Foco instantáneo y muy visible con el control (sin box-shadow pesado) */
+html.tv-mode .poster-card:focus-visible {
+  transform: none !important;
+  outline: none !important;
+}
+
+html.tv-mode .poster-card:focus-visible .poster-media {
+  border-color: var(--accent-bright);
+  box-shadow: none !important;
+  outline: 4px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+html.tv-mode .poster-card:focus-visible .poster-hover {
+  opacity: 1;
 }
 
 html.tv-mode .alden-nav,
@@ -3746,6 +3803,7 @@ html.tv-mode .row-scroll.is-standard {
   grid-auto-columns: minmax(204px, 240px);
   gap: 20px;
   padding: 8px 4px 14px;
+  scroll-behavior: auto !important;
 }
 
 html.tv-mode .poster-card.is-numbered {
@@ -3791,6 +3849,7 @@ html.tv-mode .alden-bottom-nav {
 html.tv-mode .bottom-nav-pill {
   width: min(560px, 100%);
   padding: 8px 12px;
+  background: rgba(14, 14, 18, 0.96);
 }
 
 html.tv-mode .bottom-nav-item {
@@ -3818,13 +3877,16 @@ html.tv-mode .nf-brightness {
   left: 48px;
 }
 
-html.tv-mode .poster-card:focus-visible .poster-media {
-  outline: 4px solid var(--accent-bright);
-  outline-offset: 2px;
-}
-
 html.tv-mode :focus-visible {
   scroll-margin: 96px 48px;
+}
+
+html.tv-mode .profile-v3-circle-btn {
+  background: rgba(14, 14, 18, 0.9);
+}
+
+html.tv-mode .profile-v3-play-circle {
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.16);
 }
 
 /* ── Accesibilidad de movimiento ───────────────────────────── */
