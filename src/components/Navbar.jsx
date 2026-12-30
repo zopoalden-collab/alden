@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 const PILL_ITEMS = [
   { id: 'movie', label: 'Películas' },
@@ -30,13 +30,68 @@ const TAB_TITLES = {
 
 const HIDE_PILLS_TABS = new Set(['clips', 'search', 'profile', 'library', 'settings']);
 const CATEGORY_IDS = new Set(['anime', 'asia', 'live']);
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
-export default function Navbar({ activeTab, onNavigate }) {
+function sanitizeAvatarUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  if (value.startsWith('/') && !value.startsWith('//')) return value;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return value;
+    }
+  } catch {
+    /* noop */
+  }
+  return '';
+}
+
+function sanitizeColor(raw) {
+  const value = String(raw || '').trim();
+  return HEX_COLOR_RE.test(value) ? value : '#e50914';
+}
+
+function getContrastText(hex) {
+  const raw = hex.slice(1);
+  const full =
+    raw.length === 3 || raw.length === 4
+      ? raw
+          .slice(0, 3)
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : raw.slice(0, 6);
+  const r = Number.parseInt(full.slice(0, 2), 16);
+  const g = Number.parseInt(full.slice(2, 4), 16);
+  const b = Number.parseInt(full.slice(4, 6), 16);
+  const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+  return yiq >= 160 ? '#111113' : '#ffffff';
+}
+
+export default function Navbar({ activeTab, profile, onNavigate }) {
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const catTriggerRef = useRef(null);
+
+  const displayName = String(profile?.display_name || '').trim() || 'Alden';
+  const avatarUrl = sanitizeAvatarUrl(profile?.avatar_url);
+  const avatarColor = sanitizeColor(profile?.avatar_color);
+  const initialColor = getContrastText(avatarColor);
+  const initial = Array.from(displayName)[0]?.toUpperCase() || 'A';
+  const showAvatarImg = Boolean(avatarUrl) && !avatarFailed;
+  const isProfileActive = activeTab === 'profile' || activeTab === 'library';
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
+    setAvatarFailed(false);
+  }, [avatarUrl]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const y = window.scrollY ?? window.pageYOffset ?? 0;
+      setScrolled(y > 24);
+    };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -49,7 +104,10 @@ export default function Navbar({ activeTab, onNavigate }) {
   useEffect(() => {
     if (!menuOpen) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        catTriggerRef.current?.focus();
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -69,15 +127,106 @@ export default function Navbar({ activeTab, onNavigate }) {
     <header
       className={`alden-nav ${scrolled ? 'scrolled' : ''} ${showPills ? 'has-pills' : 'is-compact'} ${menuOpen ? 'menu-open' : ''}`}
     >
-      <div className="nav-top-row">
+      <div
+        className="nav-top-row"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+        }}
+      >
         <button
           type="button"
           className="nav-brand"
           onClick={() => handleSelect('home')}
           aria-label="Ir al inicio de Alden"
+          style={{ minWidth: 0 }}
         >
           <img src="/alden-mark.svg" alt="Alden" />
           <span className="nav-brand-title">{currentTitle}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-profile-btn ${isProfileActive ? 'active' : ''}`}
+          onClick={() => handleSelect('profile')}
+          aria-label={`Abrir perfil de ${displayName}`}
+          aria-current={isProfileActive ? 'page' : undefined}
+          title={displayName}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            flexShrink: 0,
+            maxWidth: 144,
+            padding: '3px 10px 3px 3px',
+            borderRadius: 999,
+            border: isProfileActive
+              ? '1px solid rgba(255, 255, 255, 0.55)'
+              : '1px solid rgba(255, 255, 255, 0.14)',
+            background: isProfileActive
+              ? 'rgba(255, 255, 255, 0.14)'
+              : 'rgba(18, 18, 22, 0.58)',
+            color: '#f5f5f7',
+            cursor: 'pointer',
+            backdropFilter: 'blur(10px)',
+            WebkitBackdropFilter: 'blur(10px)',
+          }}
+        >
+          <span
+            className="nav-profile-avatar"
+            aria-hidden="true"
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: '50%',
+              overflow: 'hidden',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              backgroundColor: showAvatarImg ? '#18181b' : avatarColor,
+              color: initialColor,
+              fontSize: '0.82rem',
+              fontWeight: 700,
+              lineHeight: 1,
+              boxShadow: 'inset 0 0 0 1px rgba(255, 255, 255, 0.18)',
+            }}
+          >
+            {showAvatarImg ? (
+              <img
+                className="nav-profile-img"
+                src={avatarUrl}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  display: 'block',
+                }}
+              />
+            ) : (
+              <span className="nav-profile-initial">{initial}</span>
+            )}
+          </span>
+          <span
+            className="nav-profile-name"
+            style={{
+              fontSize: '0.82rem',
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              minWidth: 0,
+            }}
+          >
+            {displayName}
+          </span>
         </button>
       </div>
 
@@ -99,10 +248,12 @@ export default function Navbar({ activeTab, onNavigate }) {
           })}
 
           <button
+            ref={catTriggerRef}
             type="button"
             className={`nav-pill nav-cat-trigger ${isCategoryActive || menuOpen ? 'active' : ''}`}
             aria-expanded={menuOpen}
             aria-haspopup="menu"
+            aria-controls="nav-categories-menu"
             onClick={() => setMenuOpen((prev) => !prev)}
           >
             <span>{categoryLabel}</span>
@@ -131,7 +282,12 @@ export default function Navbar({ activeTab, onNavigate }) {
             onClick={() => setMenuOpen(false)}
             aria-hidden="true"
           />
-          <div className="nav-cat-menu" role="menu" aria-label="Más categorías">
+          <div
+            id="nav-categories-menu"
+            className="nav-cat-menu"
+            role="menu"
+            aria-label="Más categorías"
+          >
             {CATEGORY_ITEMS.map((cat) => {
               const isActive = activeTab === cat.id;
               return (
@@ -140,6 +296,7 @@ export default function Navbar({ activeTab, onNavigate }) {
                   type="button"
                   role="menuitem"
                   className={`nav-cat-item ${isActive ? 'active' : ''}`}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => handleSelect(cat.id)}
                 >
                   {cat.label}
