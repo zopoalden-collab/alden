@@ -1,6 +1,6 @@
 /**
  * Detección de entorno (Celular / Android TV / App nativa) y navegación espacial
- * con control remoto (D-pad) para Alden.
+ * con control remoto (D-pad) optimizada para Alden en TV.
  */
 
 const FOCUSABLE_SELECTOR = [
@@ -46,40 +46,59 @@ export function isTvMode() {
 }
 
 function getActiveScope() {
-  const player = document.querySelector('.player-backdrop');
+  // Soporta tanto el reproductor actual (.nf-player) como el anterior (.player-backdrop)
+  const player = document.querySelector('.nf-player, .player-backdrop');
   if (player) return player;
-  const modal = document.querySelector('.modal-backdrop');
+  const modal = document.querySelector('.modal-backdrop, .nf-sheet-backdrop');
   if (modal) return modal;
   return document;
 }
 
 function isVisibleFocusable(el) {
-  if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+  if (!el || el.disabled) return false;
   if (el.getAttribute('aria-hidden') === 'true') return false;
-  if (el.disabled) return false;
+  // checkVisibility es mucho más rápido que getComputedStyle en navegadores modernos
+  if (typeof el.checkVisibility === 'function') {
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+      return false;
+    }
+  }
   const rect = el.getBoundingClientRect();
   if (rect.width < 4 || rect.height < 4) return false;
-  const style = window.getComputedStyle(el);
-  if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) {
-    return false;
-  }
   return true;
 }
 
 export function getFocusables(scope = getActiveScope()) {
-  return Array.from(scope.querySelectorAll(FOCUSABLE_SELECTOR)).filter(isVisibleFocusable);
+  const nodes = scope.querySelectorAll(FOCUSABLE_SELECTOR);
+  const out = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    if (isVisibleFocusable(el)) {
+      out.push(el);
+    }
+  }
+  return out;
+}
+
+function scrollToElementFast(el) {
+  try {
+    // En TV el scroll instantáneo ('auto') evita tirones y retrasos acumulados
+    el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' });
+  } catch {
+    try {
+      el.scrollIntoView(false);
+    } catch {
+      /* noop */
+    }
+  }
 }
 
 export function focusFirstIn(scope) {
   if (!scope) return false;
   const first = getFocusables(scope)[0];
   if (!first) return false;
-  first.focus({ preventScroll: false });
-  try {
-    first.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  } catch {
-    /* noop */
-  }
+  first.focus({ preventScroll: true });
+  scrollToElementFast(first);
   return true;
 }
 
@@ -91,9 +110,12 @@ function pickNextDirectional(current, candidates, dir) {
   let best = null;
   let bestScore = Infinity;
 
-  for (const el of candidates) {
+  for (let i = 0; i < candidates.length; i += 1) {
+    const el = candidates[i];
     if (el === current) continue;
     const r = el.getBoundingClientRect();
+
+    // Descarta elementos muy lejos verticalmente en búsquedas horizontales para acelerar
     const tx = r.left + r.width / 2;
     const ty = r.top + r.height / 2;
     const dx = tx - cx;
@@ -126,7 +148,7 @@ function pickNextDirectional(current, candidates, dir) {
     }
 
     // Prioriza elementos alineados en la misma fila/columna (vital en grillas y carruseles de TV).
-    const alignPenalty = overlaps ? 0.35 : 2.3;
+    const alignPenalty = overlaps ? 0.3 : 2.5;
     const score = primary + secondary * alignPenalty;
 
     if (score < bestScore) {
@@ -146,51 +168,68 @@ export function initTvNavigation() {
     document.documentElement.classList.add('tv-mode');
   }
 
+  let lastNavAt = 0;
+
   const onKeyDown = (e) => {
     const key = e.key;
-    const isArrow = key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight';
+    const isArrow =
+      key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight';
 
-    if (isArrow) {
-      // Marcar modo foco por teclado/control remoto para activar los anillos ámbar.
-      document.documentElement.classList.add('dpad-active');
+    if (!isArrow) return;
 
-      const active = document.activeElement;
-      const tag = active?.tagName?.toLowerCase();
+    // Marcar modo foco por teclado/control remoto para activar los anillos ámbar.
+    document.documentElement.classList.add('dpad-active');
 
-      // Respetar el cursor dentro de campos de texto en Left/Right y en selects nativos.
-      if (tag === 'select') return;
-      if (tag === 'textarea') return;
-      if (tag === 'input' && active.type !== 'button' && active.type !== 'submit' && active.type !== 'checkbox') {
-        if (key === 'ArrowLeft' || key === 'ArrowRight') return;
-      }
+    const active = document.activeElement;
+    const tag = active?.tagName?.toLowerCase();
 
-      // Permitir que el reproductor de video consuma Left/Right cuando el foco está en el video.
-      if (e.defaultPrevented) return;
-      if (tag === 'video' && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
+    // Respetar el cursor dentro de campos de texto en Left/Right y en selects nativos.
+    if (tag === 'select' || tag === 'textarea') return;
+    if (
+      tag === 'input' &&
+      active.type !== 'button' &&
+      active.type !== 'submit' &&
+      active.type !== 'checkbox'
+    ) {
+      if (key === 'ArrowLeft' || key === 'ArrowRight') return;
+    }
 
-      const scope = getActiveScope();
-      const focusables = getFocusables(scope);
-      if (!focusables.length) return;
+    // Permitir que el reproductor de video consuma Left/Right cuando el foco está en el video.
+    if (e.defaultPrevented) return;
+    if (tag === 'video' && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
 
-      // Si no hay foco dentro del contenedor activo (ej. recién abierto modal o pantalla TV), enfocar el primero.
-      if (!active || active === document.body || !scope.contains(active)) {
-        e.preventDefault();
-        focusFirstIn(scope);
-        return;
-      }
+    // Evita saturar la TV cuando dejan presionada una flecha (repetición de tecla)
+    const now = performance.now();
+    if (e.repeat && now - lastNavAt < 75) {
+      e.preventDefault();
+      return;
+    }
+    lastNavAt = now;
 
-      const dir =
-        key === 'ArrowRight' ? 'right' : key === 'ArrowLeft' ? 'left' : key === 'ArrowDown' ? 'down' : 'up';
-      const next = pickNextDirectional(active, focusables, dir);
-      if (next) {
-        e.preventDefault();
-        next.focus({ preventScroll: false });
-        try {
-          next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-        } catch {
-          next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        }
-      }
+    const scope = getActiveScope();
+    const focusables = getFocusables(scope);
+    if (!focusables.length) return;
+
+    // Si no hay foco dentro del contenedor activo, enfocar el primero.
+    if (!active || active === document.body || !scope.contains(active)) {
+      e.preventDefault();
+      focusFirstIn(scope);
+      return;
+    }
+
+    const dir =
+      key === 'ArrowRight'
+        ? 'right'
+        : key === 'ArrowLeft'
+          ? 'left'
+          : key === 'ArrowDown'
+            ? 'down'
+            : 'up';
+    const next = pickNextDirectional(active, focusables, dir);
+    if (next) {
+      e.preventDefault();
+      next.focus({ preventScroll: true });
+      scrollToElementFast(next);
     }
   };
 
