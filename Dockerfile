@@ -7,6 +7,8 @@ RUN npm ci --no-audit --no-fund
 COPY index.html vite.config.js ./
 COPY public ./public
 COPY src ./src
+COPY alden-pc.html ./
+COPY pc ./pc
 RUN npm run build
 
 FROM python:3.12-slim
@@ -36,3 +38,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
   CMD python3 -c "import os, sys, urllib.request; p = (os.environ.get('PORT') or '').strip() or (os.environ.get('ALDEN_PORT') or '').strip(); p = p if p.isdigit() and 1 <= int(p) <= 65535 else '8000'; r = urllib.request.urlopen(f'http://127.0.0.1:{p}/api/health', timeout=4); code = r.status; r.close(); sys.exit(0 if 200 <= code < 300 else 1)"
 CMD ["python3", "alden_server.py"]
+
