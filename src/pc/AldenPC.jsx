@@ -78,6 +78,18 @@ function readDefaultLang() {
   }
 }
 
+function resolveTmdbId(item) {
+  for (const candidate of [item?.tmdb_id, item?.id]) {
+    if (candidate === undefined || candidate === null) continue;
+    const text = String(candidate).trim();
+    if (/^\d+$/.test(text)) {
+      const num = Number(text);
+      if (Number.isSafeInteger(num) && num > 0) return num;
+    }
+  }
+  return null;
+}
+
 function itemKey(item) {
   const media = item?.media || 'movie';
   const id = item?.tmdb_id ?? item?.id ?? '';
@@ -742,8 +754,8 @@ export default function AldenPC() {
   const openDirectPlayback = useCallback(
     (item, { season, episode, episode_title = '', lang, startAt = 0 } = {}) => {
       const media = item?.media || 'movie';
-      const id = item?.tmdb_id ?? item?.id;
-      if (!id) return;
+      const tmdbId = resolveTmdbId(item);
+      if (!tmdbId) return;
       const useLang = lang || defaultLang;
       const safeSeason = media === 'tv' ? Number(season ?? 1) : 1;
       const safeEpisode = media === 'tv' ? Number(episode ?? 1) : 1;
@@ -753,7 +765,8 @@ export default function AldenPC() {
       setPlayerSession({
         mode: 'vod',
         media,
-        id,
+        tmdb_id: tmdbId,
+        id: tmdbId,
         imdb_id: item.imdb_id || '',
         title: item.title || item.name || 'Título',
         poster_path: item.poster_path || '',
