@@ -81,6 +81,8 @@ def _es_chain() -> List[str]:
         "videoapi",
         "cuevana4",
         "seriesmetro",
+        # Doramas asiáticos doblados al latino (solo series).
+        "doramasyt",
         "smartpelis",
         "embed69",
         "cuevana2",
@@ -108,8 +110,6 @@ def _es_chain() -> List[str]:
         "yapgrid",
         "playlatinsrc",
         "seriesgod",
-        # Doramas asiáticos doblados al latino (solo series).
-        "doramasyt",
         # Cine clásico subido a OK.ru: último recurso, solo películas.
         "okru",
     ]
@@ -219,9 +219,9 @@ def _es_es_chain() -> List[str]:
 
 
 def _sub_chain() -> List[str]:
-    """Subtitulado / multi: cuevana / tioplus / vidsrc / twoembed."""
+    """Subtitulado / multi: doramasyt / embed69 / seriesmetro / cuevana / tioplus / vidsrc / twoembed."""
     # embed69 trae su propio grupo SUB (audio original + subtítulos en español).
-    return ["seriesmetro", "embed69", "pelisplus", "cinecalidad", "cuevana", "tioplus", "vidsrc", "twoembed", "videoapi", "seriesgod", "cuevana2", "cuevana3", "doramasyt", "kingred", "hdfull"]
+    return ["doramasyt", "embed69", "seriesmetro", "pelisplus", "cinecalidad", "cuevana", "tioplus", "vidsrc", "twoembed", "videoapi", "seriesgod", "cuevana2", "cuevana3", "kingred", "hdfull"]
 
 
 def _de_chain() -> List[str]:
@@ -269,6 +269,7 @@ CHAINS: Dict[str, List[str]] = {
 AUDIO_LANGS: List[Dict[str, str]] = [
     {"code": "es-MX", "label_es": "Español (Latino)", "label_en": "Spanish (Latin)"},
     {"code": "es-ES", "label_es": "Español (Castellano)", "label_en": "Spanish (Spain)"},
+    {"code": "sub", "label_es": "Subtitulado (ES)", "label_en": "Subtitled (ES)"},
     {"code": "en", "label_es": "English", "label_en": "English"},
     {"code": "fr", "label_es": "Français", "label_en": "French"},
     {"code": "de", "label_es": "Alemán", "label_en": "German"},
