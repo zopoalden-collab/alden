@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Alden PC</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        color: #ffffff;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .card {
+        width: min(500px, 92vw);
+        background: #0f0f0f;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 12px;
+        padding: 36px 32px;
+        text-align: center;
+        box-shadow: 0 28px 80px rgba(0, 0, 0, 0.85);
+      }
+      .logo {
+        width: 68px;
+        height: 68px;
+        margin: 0 auto 14px;
+        display: block;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 26px;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+      }
+      h1 span {
+        color: #e50914;
+      }
+      p {
+        margin: 0 0 22px;
+        color: #b5b5b5;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .err {
+        margin: -8px 0 18px;
+        padding: 10px 12px;
+        border-radius: 6px;
+        background: rgba(229, 9, 20, 0.14);
+        border: 1px solid rgba(229, 9, 20, 0.35);
+        color: #ff9c9f;
+        font-size: 12.5px;
+        word-break: break-word;
+      }
+      label {
+        display: block;
+        text-align: left;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        color: #d2d2d2;
+        text-transform: uppercase;
+        margin-bottom: 6px;
+      }
+      input {
+        width: 100%;
+        height: 42px;
+        padding: 0 12px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        background: #1a1a1a;
+        color: #ffffff;
+        font-size: 14px;
+        outline: none;
+        margin-bottom: 16px;
+      }
+      input:focus {
+        border-color: #ffffff;
+      }
+      .actions {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      button {
+        height: 40px;
+        padding: 0 20px;
+        border-radius: 6px;
+        border: 0;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: opacity 0.15s ease, transform 0.1s ease;
+      }
+      button:active {
+        transform: scale(0.98);
+      }
+      .btn-primary {
+        background: #e50914;
+        color: #ffffff;
+      }
+      .btn-primary:hover {
+        opacity: 0.9;
+      }
+      .btn-secondary {
+        background: rgba(255, 255, 255, 0.14);
+        color: #ffffff;
+      }
+      .btn-secondary:hover {
+        background: rgba(255, 255, 255, 0.22);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img class="logo" src="assets/icon.png" alt="Alden PC" />
+      <h1>ALDEN <span>PC</span></h1>
+      <p id="desc">
+        No se pudo conectar con el servidor. Si el servidor estaba en reposo, espera unos segundos y pulsa Reintentar.
+      </p>
+      <div id="errBox" class="err" style="display: none"></div>
+
+      <label for="serverInput">URL del servidor</label>
+      <input id="serverInput" type="url" placeholder="https://alden-dyar.onrender.com/pc" />
+
+      <div class="actions">
+        <button id="saveBtn" class="btn-primary" type="button">Conectar</button>
+        <button id="retryBtn" class="btn-secondary" type="button">Reintentar</button>
+        <button id="resetBtn" class="btn-secondary" type="button">Restaurar URL</button>
+      </div>
+    </main>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const serverParam = params.get('server') || 'https://alden-dyar.onrender.com/pc';
+      const errParam = params.get('error') || '';
+
+      const input = document.getElementById('serverInput');
+      const desc = document.getElementById('desc');
+      const errBox = document.getElementById('errBox');
+      input.value = serverParam;
+
+      if (errParam === 'config') {
+        desc.textContent = 'Configura la dirección del servidor de Alden PC y pulsa Conectar.';
+      } else if (errParam) {
+        errBox.style.display = 'block';
+        errBox.textContent = errParam;
+      }
+
+      document.getElementById('saveBtn').addEventListener('click', () => {
+        const val = input.value.trim();
+        if (window.aldenPC) window.aldenPC.setServerUrl(val);
+      });
+      document.getElementById('retryBtn').addEventListener('click', () => {
+        if (window.aldenPC) window.aldenPC.retry();
+      });
+      document.getElementById('resetBtn').addEventListener('click', () => {
+        if (window.aldenPC) window.aldenPC.resetServerUrl();
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && window.aldenPC) {
+          window.aldenPC.setServerUrl(input.value.trim());
+        }
+      });
+    </script>
+  </body>
+</html>

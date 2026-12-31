@@ -1,0 +1,70 @@
+name: Build Alden PC (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag opcional para publicar en GitHub Releases (ej. pc-v1.0.0)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'pc-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Alden PC dependencies
+        working-directory: pc
+        run: npm install --no-audit --no-fund
+
+      - name: Build Alden PC Windows EXE (Setup & Portable)
+        working-directory: pc
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: List built files
+        shell: bash
+        run: ls -lh pc/dist-pc/*.exe
+
+      - name: Upload Alden PC Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Alden-PC-Windows
+          path: |
+            pc/dist-pc/Alden-PC-Setup-*.exe
+            pc/dist-pc/Alden-PC-Portable-*.exe
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/pc-v') || github.event.inputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "$REF" == refs/tags/* ]]; then
+            TAG="$REF_NAME"
+          else
+            TAG="pc-v1.0.0"
+          fi
+          FILES=(pc/dist-pc/Alden-PC-Setup-*.exe pc/dist-pc/Alden-PC-Portable-*.exe)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "Alden PC $TAG — Versión para Computadora (Windows)" \
+              --notes "Instalador (Setup) y versión Portable de **Alden PC** para computadoras Windows. Descarga e instala manualmente el archivo que prefieras."
+          fi

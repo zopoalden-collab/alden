@@ -6,7 +6,8 @@
 
 <p align="center">
   Aplicación personal para descubrir y reproducir películas, series, anime y TV en vivo.<br />
-  Interfaz y backend originales de <strong>Alden</strong> + motor de resolución de streams bajo licencia <strong>MIT</strong>.
+  Interfaz y backend originales de <strong>Alden</strong> + motor de resolución de streams bajo licencia <strong>MIT</strong>.<br />
+  <strong>Versión para computadora:</strong> <a href="pc/README.md">Alden PC (Windows / Desktop)</a> · ruta web <code>/pc</code>
 </p>
 
 ---

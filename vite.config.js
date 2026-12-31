@@ -22,6 +22,10 @@ export default defineConfig({
     target: 'es2020',
     chunkSizeWarningLimit: 650,
     rollupOptions: {
+      input: {
+        main: 'index.html',
+        'alden-pc': 'alden-pc.html',
+      },
       output: {
         manualChunks(id) {
           const normalized = id.replace(/\\/g, '/');

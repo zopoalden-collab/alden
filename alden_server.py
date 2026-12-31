@@ -437,6 +437,8 @@ class AldenHandler(BaseHTTPRequestHandler):
 
         dist_root = DIST_DIR.resolve()
         rel = unquote(req_path).lstrip("/")
+        if rel in ("pc", "pc/", "alden-pc", "alden-pc/"):
+            rel = "alden-pc.html"
         target = (dist_root / rel).resolve()
         try:
             target.relative_to(dist_root)
@@ -466,7 +468,7 @@ class AldenHandler(BaseHTTPRequestHandler):
         posix_path = target.as_posix()
         if "/assets/" in posix_path:
             cache_control = "public, max-age=31536000, immutable"
-        elif target.name == "index.html":
+        elif target.name in ("index.html", "alden-pc.html"):
             cache_control = "no-cache"
         else:
             cache_control = "public, max-age=3600"
