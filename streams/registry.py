@@ -25,6 +25,11 @@ import os
 import threading
 from typing import Any, Dict, Iterable, List, Optional
 
+try:
+    from streams import cache_db
+except ImportError:
+    cache_db = None  # type: ignore[assignment]
+
 from streams import provider_metrics
 from streams.base import BaseProvider, empty_result
 from streams.concurrent_lookup import probes
@@ -282,7 +287,7 @@ def normalize_audio_lang(lang: Optional[str]) -> str:
     s = (lang or "es-MX").strip().lower().replace("_", "-")
     if s in ("es-mx", "es-419", "es-lat", "es-la", "latino", "lat"):
         return "es-MX"
-    if s in ("es-es", "es-es", "castellano", "spain", "es-eu"):
+    if s in ("es-es", "castellano", "spain", "es-eu"):
         return "es-ES"
     if s in ("es", "spa", "spanish"):
         return "es-MX"  # por defecto latino
@@ -292,7 +297,7 @@ def normalize_audio_lang(lang: Optional[str]) -> str:
         return "fr"
     if s.startswith("de"):
         return "de"
-    if s in ("pt-br", "pt-br", "ptbr", "br"):
+    if s in ("pt-br", "ptbr", "br"):
         return "pt-BR"
     if s.startswith("pt"):
         return "pt-BR"
@@ -629,7 +634,6 @@ def _ids_for_provider(pname: str, content_id: str, alt_id: Optional[str]) -> Lis
     return ids
 
 
-
 # Taxonomía canónica de errores
 PROVIDER_DOWN = "ProviderDown"
 PROVIDER_BLOCKED = "ProviderBlocked"
@@ -783,7 +787,58 @@ def _rank_decay(now: float) -> None:
             st[2] = now
 
 
-def _record_outcome(name: str, ok: bool) -> None:
+def _record_cache_db_outcome(name: str, ok: bool, latency_ms: int = 0) -> None:
+    """Registra el resultado en SQLite (streams/cache_db.py) sin bloquear _RANK_LOCK."""
+    if cache_db is None:
+        return
+    try:
+        fn = getattr(cache_db, "record_provider_outcome", None) or getattr(
+            cache_db, "record_provider_stat", None
+        )
+        if not callable(fn):
+            return
+        try:
+            fn(name, ok, latency_ms)
+        except TypeError:
+            fn(name, ok)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _get_cache_db_ranks(chain: List[str]) -> Dict[str, tuple]:
+    """Lee métricas (wins, fails, avg_ms) desde streams/cache_db.py si existen."""
+    if cache_db is None:
+        return {}
+    try:
+        fn = (
+            getattr(cache_db, "get_provider_stats", None)
+            or getattr(cache_db, "get_provider_health", None)
+            or getattr(cache_db, "get_provider_rankings", None)
+        )
+        if not callable(fn):
+            return {}
+        raw = fn()
+        if not isinstance(raw, dict):
+            return {}
+        out: Dict[str, tuple] = {}
+        for name in chain:
+            item = raw.get(name)
+            if isinstance(item, dict):
+                wins = float(item.get("wins", item.get("ok", 0)) or 0)
+                fails = float(item.get("fails", item.get("errors", 0)) or 0)
+                avg_ms = float(item.get("avg_ms", item.get("latency_ms", 0)) or 0)
+                out[name] = (wins, fails, avg_ms)
+            elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                wins = float(item[0] or 0)
+                fails = float(item[1] or 0)
+                avg_ms = float(item[2] or 0) if len(item) >= 3 else 0.0
+                out[name] = (wins, fails, avg_ms)
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _record_outcome(name: str, ok: bool, latency_ms: int = 0) -> None:
     global _RANK_DIRTY
     if not name:
         return
@@ -795,10 +850,12 @@ def _record_outcome(name: str, ok: bool) -> None:
         st[0 if ok else 1] += 1.0
         st[2] = now
         _RANK_DIRTY = True
+    _record_cache_db_outcome(name, ok, latency_ms)
 
 
 def _ranked_chain(chain: List[str]) -> List[str]:
-    """Fuentes sanas primero, wrappers y fuentes degradadas en reserva."""
+    """Fuentes sanas y rápidas primero, wrappers y fuentes degradadas en reserva."""
+    db_snap = _get_cache_db_ranks(chain)
     with _RANK_LOCK:
         _load_rank()
         _rank_decay(time.time())
@@ -809,11 +866,23 @@ def _ranked_chain(chain: List[str]) -> List[str]:
         if name == "manual":
             continue
         wins, failures = snap.get(name, (0.0, 0.0))
+        avg_ms = 0.0
+        db_entry = db_snap.get(name)
+        if db_entry is not None:
+            db_wins, db_fails, db_avg_ms = db_entry
+            if db_wins + db_fails > wins + failures:
+                wins, failures = db_wins, db_fails
+            avg_ms = db_avg_ms
         total = wins + failures
         if name in _LEGACY_BACKUPS or (total >= _RANK_MIN_SAMPLES and wins / total < 0.25):
             backup.append(name)
             continue
-        priority = (wins + 1.0) / (total + 2.0) if total >= _RANK_MIN_SAMPLES else 0.0
+        if total >= _RANK_MIN_SAMPLES:
+            rate = (wins + 1.0) / (total + 2.0)
+            speed_bonus = 1.0 / (1.0 + max(0.0, avg_ms) / 3000.0) if avg_ms > 0 else 1.0
+            priority = rate * (0.85 + 0.15 * speed_bonus)
+        else:
+            priority = 0.0
         primary.append((name, priority))
     primary.sort(key=lambda item: -item[1])
     ordered = pinned + [name for name, _ in primary] + backup
@@ -1129,7 +1198,7 @@ def _run_provider(token, pname, content_id, alt_id, is_tv, season, episode, lang
     if not token.cancelled:
         limit = getattr(_builtin().get(pname), "lookup_timeout", None)
         if limit is None:
-            limit = max(0.1, float(os.environ.get("STREAM_PROVIDER_ATTEMPT_SEC", "16")))
+            limit = max(0.1, float(os.environ.get("STREAM_PROVIDER_ATTEMPT_SEC", "5")))
         deadline = started + limit
         if token.deadline is not None:
             deadline = min(deadline, token.deadline)
@@ -1148,8 +1217,11 @@ def _run_provider(token, pname, content_id, alt_id, is_tv, season, episode, lang
     finally:
         _cancel.set_current(None)
         _cancel.audio_language.reset(audio_token)
+        elapsed_ms = round((time.monotonic() - started) * 1000)
+        if isinstance(result, dict):
+            result["latency_ms"] = elapsed_ms
         error = result.get("error") if result else "resolve_exception"
-        provider_metrics.record_attempt(pname, round((time.monotonic() - started) * 1000), error)
+        provider_metrics.record_attempt(pname, elapsed_ms, error)
     if result.get("error"):
         error_class = result.get("error_class") or _classify_error(result["error"])
         result["error_class"] = error_class
@@ -1195,7 +1267,7 @@ def collect_iframes(chain, results, limit: int = 3):
 
 
 def provider_budget_seconds() -> float:
-    return float(os.environ.get("STREAM_PROVIDER_DEADLINE_SEC", "40"))
+    return float(os.environ.get("STREAM_PROVIDER_DEADLINE_SEC", "15"))
 
 
 def resolve_with_chain(
@@ -1388,7 +1460,7 @@ def resolve_with_chain(
                 results[pname] = data
                 valid = bool(data.get("stream_url")) and not data.get("error")
                 if valid or data.get("error_class") in (PROVIDER_DOWN, PROVIDER_BLOCKED):
-                    _record_outcome(pname, valid)
+                    _record_outcome(pname, valid, latency_ms=int(data.get("latency_ms") or 0))
                 if not valid:
                     failed_now = True
             if on_candidate is not None:
@@ -1589,3 +1661,4 @@ def resolve_with_chain(
         flush=True,
     )
     return out
+
