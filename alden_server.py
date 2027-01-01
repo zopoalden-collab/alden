@@ -32,7 +32,7 @@ load_env_file()
 ensure_data_dir()
 
 from alden import library, tmdb, tv  # noqa: E402
-from streams import hls_local, playback_access, prefetch_stream, registry, resolve_stream, subtitles  # noqa: E402
+from streams import cache_db, hls_local, playback_access, prefetch_stream, registry, resolve_stream, subtitles  # noqa: E402
 
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/javascript", ".mjs")
@@ -794,16 +794,48 @@ class AldenHandler(BaseHTTPRequestHandler):
         exclude_raw = (query.get("exclude") or "").strip()
         exclude = [x.strip() for x in exclude_raw.split(",") if x.strip()] if exclude_raw else None
 
-        res = resolve_stream(
-            media=media,
-            tmdb_id=tid,
-            lang=lang,
-            season=season,
-            episode=episode,
-            imdb_id=imdb_id,
-            skip_cache=skip_cache,
-            exclude=exclude,
-        )
+        res = None
+        if not skip_cache and not exclude:
+            cached = cache_db.get_cached_stream(media, tid, season, episode, lang)
+            if cached and cached.get("stream_url"):
+                res = {
+                    "provider": cached["provider"],
+                    "lang": cached["lang"],
+                    "requested_lang": lang,
+                    "stream_type": cached["stream_type"],
+                    "streams": [{
+                        "url": cached["stream_url"],
+                        "ref": cached.get("ref_url") or "",
+                        "type": cached["stream_type"],
+                        "direct": True,
+                    }],
+                    "cached": True,
+                }
+
+        if res is None:
+            res = resolve_stream(
+                media=media,
+                tmdb_id=tid,
+                lang=lang,
+                season=season,
+                episode=episode,
+                imdb_id=imdb_id,
+                skip_cache=skip_cache,
+                exclude=exclude,
+            )
+            if res.get("streams"):
+                first = res["streams"][0]
+                cache_db.set_cached_stream(
+                    media,
+                    tid,
+                    season,
+                    episode,
+                    res.get("lang") or lang,
+                    provider=res.get("provider") or "unknown",
+                    stream_url=first.get("url") or "",
+                    stream_type=first.get("type") or "hls",
+                    ref_url=first.get("ref") or "",
+                )
 
         raw_streams: List[Dict[str, Any]] = res.get("streams") or []
         extra_headers: Dict[str, str] = {}
@@ -879,14 +911,25 @@ class AldenHandler(BaseHTTPRequestHandler):
         fid = _safe_int(query.get("file_id"), 0, 0, 10**12)
         if not fid:
             return self._send_json({"ok": False, "error": "missing_file_id"}, status=400)
+        lang = (query.get("lang") or "und").strip().lower()
+        cache_id = f"fid_{fid}"
+        cached_vtt = cache_db.get_cached_subtitle(cache_id, 0, 0, lang)
+        if cached_vtt:
+            return self._send_bytes(
+                cached_vtt.encode("utf-8"),
+                content_type="text/vtt; charset=utf-8",
+                cache_control="public, max-age=86400",
+            )
         res = subtitles.download_sub(fid)
         if not res.get("ok"):
             return self._send_json(res, status=400)
-        vtt = (res.get("vtt") or "").encode("utf-8")
+        vtt_text = res.get("vtt") or ""
+        if vtt_text:
+            cache_db.set_cached_subtitle(cache_id, 0, 0, lang, vtt_text)
         self._send_bytes(
-            vtt,
+            vtt_text.encode("utf-8"),
             content_type="text/vtt; charset=utf-8",
-            cache_control="private, max-age=3600",
+            cache_control="public, max-age=86400",
         )
 
     def _handle_tv_resolve(self, query: Dict[str, str]) -> None:
