@@ -17,6 +17,7 @@ import { isTvMode } from '../lib/tvNav.js';
 import PosterCard from './PosterCard.jsx';
 
 const PROGRESS_NEXT_THRESHOLD = 0.92;
+const PREFETCH_TTL_MS = 15 * 60 * 1000;
 
 function formatRuntime(mins) {
   const m = Number(mins || 0);
@@ -124,6 +125,7 @@ export default function DetailModal({
   const activeDetailIdRef = useRef(null);
   const seasonCacheRef = useRef({});
   const inFlightSeasonsRef = useRef(new Set());
+  const prefetchedRef = useRef(new Map());
 
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -400,6 +402,64 @@ export default function DetailModal({
     return null;
   }, [detail, isCompleted, progressEpisode, progressSeason, seasonCache]);
 
+  // Pre-resolución silenciosa al abrir la ficha o cambiar el audio (apertura en 1 clic)
+  useEffect(() => {
+    if (loading || !detail?.id) return;
+    const tid = String(detail.id);
+    if (!/^\d+$/.test(tid)) return;
+
+    let sn = 1;
+    let ep = 1;
+    if (detail.media === 'tv') {
+      if (smartNextEpisode) {
+        sn = Number(smartNextEpisode.season ?? 1);
+        ep = Number(smartNextEpisode.episode ?? 1);
+      } else {
+        const fallbackSeason = orderedSeasons[0]?.season_number ?? season ?? 1;
+        sn = hasSavedSeasonVal
+          ? Number(progressSeason ?? fallbackSeason)
+          : Number(fallbackSeason);
+        ep = progressEpisode > 0 ? progressEpisode : 1;
+      }
+    }
+
+    const activeLang = lang || defaultLang || 'es-MX';
+    const key = `${detail.media}:${tid}:${sn}:${ep}:${activeLang}`;
+    const lastAt = prefetchedRef.current.get(key) || 0;
+    if (Date.now() - lastAt < PREFETCH_TTL_MS) return;
+
+    const timer = setTimeout(() => {
+      prefetchedRef.current.set(key, Date.now());
+      fetch('/api/stream/prefetch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          media: detail.media,
+          tmdb_id: tid,
+          lang: activeLang,
+          season: sn,
+          episode: ep,
+        }),
+        keepalive: true,
+      }).catch(() => {
+        prefetchedRef.current.delete(key);
+      });
+    }, 180);
+
+    return () => clearTimeout(timer);
+  }, [
+    defaultLang,
+    detail,
+    hasSavedSeasonVal,
+    lang,
+    loading,
+    orderedSeasons,
+    progressEpisode,
+    progressSeason,
+    season,
+    smartNextEpisode,
+  ]);
+
   const buildPlayPayload = ({ seasonNum, epNum, epObj = null, seasonEps = [], startAt = 0 }) => {
     const base = {
       media: detail.media,
@@ -481,6 +541,7 @@ export default function DetailModal({
       nextSeasonFirstEpisode,
     };
   };
+
   const buildLibraryPayload = () => ({
     media: detail.media,
     tmdb_id: detail.id,
