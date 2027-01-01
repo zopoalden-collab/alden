@@ -787,58 +787,36 @@ def _rank_decay(now: float) -> None:
             st[2] = now
 
 
-def _record_cache_db_outcome(name: str, ok: bool, latency_ms: int = 0) -> None:
+def _record_cache_db_outcome(
+    name: str, ok: bool, latency_ms: int = 0, is_direct: bool = True
+) -> None:
     """Registra el resultado en SQLite (streams/cache_db.py) sin bloquear _RANK_LOCK."""
     if cache_db is None:
         return
     try:
-        fn = getattr(cache_db, "record_provider_outcome", None) or getattr(
-            cache_db, "record_provider_stat", None
+        cache_db.record_provider_stat(
+            name,
+            ok,
+            elapsed_ms=float(latency_ms or 0.0),
+            is_direct=bool(is_direct),
         )
-        if not callable(fn):
-            return
-        try:
-            fn(name, ok, latency_ms)
-        except TypeError:
-            fn(name, ok)
     except Exception:  # noqa: BLE001
         pass
 
 
 def _get_cache_db_ranks(chain: List[str]) -> Dict[str, tuple]:
-    """Lee métricas (wins, fails, avg_ms) desde streams/cache_db.py si existen."""
-    if cache_db is None:
+    """Lee métricas (wins, failures, avg_ms, direct_wins) desde streams/cache_db.py."""
+    if cache_db is None or not chain:
         return {}
     try:
-        fn = (
-            getattr(cache_db, "get_provider_stats", None)
-            or getattr(cache_db, "get_provider_health", None)
-            or getattr(cache_db, "get_provider_rankings", None)
-        )
-        if not callable(fn):
-            return {}
-        raw = fn()
-        if not isinstance(raw, dict):
-            return {}
-        out: Dict[str, tuple] = {}
-        for name in chain:
-            item = raw.get(name)
-            if isinstance(item, dict):
-                wins = float(item.get("wins", item.get("ok", 0)) or 0)
-                fails = float(item.get("fails", item.get("errors", 0)) or 0)
-                avg_ms = float(item.get("avg_ms", item.get("latency_ms", 0)) or 0)
-                out[name] = (wins, fails, avg_ms)
-            elif isinstance(item, (list, tuple)) and len(item) >= 2:
-                wins = float(item[0] or 0)
-                fails = float(item[1] or 0)
-                avg_ms = float(item[2] or 0) if len(item) >= 3 else 0.0
-                out[name] = (wins, fails, avg_ms)
-        return out
+        return cache_db.load_provider_scores(chain)
     except Exception:  # noqa: BLE001
         return {}
 
 
-def _record_outcome(name: str, ok: bool, latency_ms: int = 0) -> None:
+def _record_outcome(
+    name: str, ok: bool, latency_ms: int = 0, is_direct: bool = True
+) -> None:
     global _RANK_DIRTY
     if not name:
         return
@@ -850,11 +828,11 @@ def _record_outcome(name: str, ok: bool, latency_ms: int = 0) -> None:
         st[0 if ok else 1] += 1.0
         st[2] = now
         _RANK_DIRTY = True
-    _record_cache_db_outcome(name, ok, latency_ms)
+    _record_cache_db_outcome(name, ok, latency_ms, is_direct=is_direct)
 
 
 def _ranked_chain(chain: List[str]) -> List[str]:
-    """Fuentes sanas y rápidas primero, wrappers y fuentes degradadas en reserva."""
+    """Fuentes sanas, directas y rápidas primero; wrappers y degradadas en reserva."""
     db_snap = _get_cache_db_ranks(chain)
     with _RANK_LOCK:
         _load_rank()
@@ -867,12 +845,17 @@ def _ranked_chain(chain: List[str]) -> List[str]:
             continue
         wins, failures = snap.get(name, (0.0, 0.0))
         avg_ms = 0.0
+        direct_ratio = 1.0
         db_entry = db_snap.get(name)
         if db_entry is not None:
-            db_wins, db_fails, db_avg_ms = db_entry
-            if db_wins + db_fails > wins + failures:
+            db_wins, db_fails, db_avg_ms, db_direct_wins = db_entry
+            # Si el ranking con decaimiento (6 h) aún no tiene muestras suficientes,
+            # usa el historial de SQLite para arrancar en caliente tras un reinicio.
+            if wins + failures < _RANK_MIN_SAMPLES and db_wins + db_fails > 0:
                 wins, failures = db_wins, db_fails
             avg_ms = db_avg_ms
+            if db_wins > 0:
+                direct_ratio = max(0.0, min(1.0, db_direct_wins / db_wins))
         total = wins + failures
         if name in _LEGACY_BACKUPS or (total >= _RANK_MIN_SAMPLES and wins / total < 0.25):
             backup.append(name)
@@ -880,7 +863,8 @@ def _ranked_chain(chain: List[str]) -> List[str]:
         if total >= _RANK_MIN_SAMPLES:
             rate = (wins + 1.0) / (total + 2.0)
             speed_bonus = 1.0 / (1.0 + max(0.0, avg_ms) / 3000.0) if avg_ms > 0 else 1.0
-            priority = rate * (0.85 + 0.15 * speed_bonus)
+            direct_bonus = 0.85 + 0.15 * direct_ratio
+            priority = rate * direct_bonus * (0.85 + 0.15 * speed_bonus)
         else:
             priority = 0.0
         primary.append((name, priority))
@@ -1459,8 +1443,21 @@ def resolve_with_chain(
                     data["error_class"] = "resolve_exception"
                 results[pname] = data
                 valid = bool(data.get("stream_url")) and not data.get("error")
+                is_direct = bool(
+                    valid
+                    and (data.get("stream_type") or "hls").lower() != "embed"
+                    and not is_bad_stream_url(
+                        data.get("stream_url") or "",
+                        data.get("stream_type") or "",
+                    )
+                )
                 if valid or data.get("error_class") in (PROVIDER_DOWN, PROVIDER_BLOCKED):
-                    _record_outcome(pname, valid, latency_ms=int(data.get("latency_ms") or 0))
+                    _record_outcome(
+                        pname,
+                        valid,
+                        latency_ms=int(data.get("latency_ms") or 0),
+                        is_direct=is_direct,
+                    )
                 if not valid:
                     failed_now = True
             if on_candidate is not None:
@@ -1661,4 +1658,3 @@ def resolve_with_chain(
         flush=True,
     )
     return out
-
