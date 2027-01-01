@@ -31,6 +31,67 @@ function clampCountdown(raw) {
   return Math.min(30, Math.max(3, Math.round(num)));
 }
 
+function normalizeLangToken(raw = '') {
+  return String(raw || '').trim().toLowerCase().replace(/_/g, '-');
+}
+
+function buildSubUrl(sub) {
+  if (!sub?.file_id) return '';
+  const langTag = normalizeLangToken(sub.language || 'und') || 'und';
+  return `/api/subs/download?file_id=${sub.file_id}&lang=${encodeURIComponent(langTag)}`;
+}
+
+function findMatchingAudioTrack(tracks = [], langCode = '') {
+  if (!Array.isArray(tracks) || !tracks.length) return null;
+  const target = normalizeLangToken(langCode);
+  if (!target || target === 'sub') return null;
+
+  const base = target.split('-')[0];
+  const wantsLatam = target === 'es-mx' || target === 'es-419' || target === 'es';
+  const wantsSpain = target === 'es-es';
+
+  const scored = tracks
+    .map((t, idx) => {
+      const tLang = normalizeLangToken(t?.lang);
+      const tName = normalizeLangToken(t?.name);
+      const combined = `${tLang} ${tName}`;
+      let score = 0;
+
+      if (tLang === target) {
+        score = 100;
+      } else if (wantsLatam && /(es-419|es-mx|es-la|latino|latam|latin|mexico)/.test(combined)) {
+        score = 90;
+      } else if (wantsSpain && /(es-es|castellano|spain|españa|espana|iberico)/.test(combined)) {
+        score = 90;
+      } else if (tLang && tLang.split('-')[0] === base) {
+        if (wantsLatam && /(es-es|castellano|spain|españa|espana)/.test(combined)) {
+          score = 0;
+        } else if (wantsSpain && /(es-419|es-mx|latino|latam)/.test(combined)) {
+          score = 0;
+        } else {
+          score = 70;
+        }
+      } else if (
+        (base === 'en' && /\b(eng|english|original|ingl[eé]s)\b/.test(tName)) ||
+        (base === 'es' &&
+          /\b(spa|spanish|espa[nñ]ol)\b/.test(tName) &&
+          !(wantsLatam && /(castellano|spain|españa|espana)/.test(tName)) &&
+          !(wantsSpain && /(latino|latam)/.test(tName))) ||
+        (base === 'fr' && /\b(fra|fre|french|fran[cç]ais|franc[eé]s)\b/.test(tName)) ||
+        (base === 'pt' && /\b(por|portuguese|portugu[eê]s|brasil|br)\b/.test(tName)) ||
+        (base === 'de' && /\b(deu|ger|german|deutsch|alem[aá]n)\b/.test(tName))
+      ) {
+        score = 60;
+      }
+
+      return { track: t, id: typeof t?.id === 'number' ? t.id : idx, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  return scored[0] || null;
+}
+
 function qualityTier(height = 0, width = 0) {
   const isLandscape = width >= height;
   if (height >= 2160 || (isLandscape && width >= 3800)) return 2160;
@@ -227,7 +288,7 @@ export default function PlayerModal({
   const autoplayEnabled = preferences?.autoplay_next !== false;
   const autoplayCountdownSec = clampCountdown(preferences?.autoplay_countdown_sec);
   const subsEnabledPref = Boolean(preferences?.subtitles_enabled);
-  const subLangPref = String(preferences?.subtitle_lang || '').trim().toLowerCase();
+  const subLangPref = normalizeLangToken(preferences?.subtitle_lang || '');
   const preferredQuality = String(preferences?.quality || 'auto').trim().toLowerCase();
 
   const stageRef = useRef(null);
@@ -238,9 +299,13 @@ export default function PlayerModal({
   const scrubberRef = useRef(null);
   const brightnessTrackRef = useRef(null);
 
+  const initialLang = session.lang || preferences?.default_lang || 'es-MX';
   const [activeSession, setActiveSession] = useState(session);
   const lastSessionKeyRef = useRef(getSessionKey(session));
+  const activeSessionLangRef = useRef(initialLang);
   const streamReqIdRef = useRef(0);
+  const subsReqIdRef = useRef(0);
+  const prefetchedNextRef = useRef('');
 
   const lastSavedRef = useRef(0);
   const lastSavedPosRef = useRef(-1);
@@ -253,7 +318,7 @@ export default function PlayerModal({
   const lockPillTimerRef = useRef(null);
   const brightnessDragRef = useRef(false);
 
-  const [lang, setLang] = useState(session.lang || preferences?.default_lang || 'es-MX');
+  const [lang, setLang] = useState(initialLang);
   const [loading, setLoading] = useState(true);
   const [buffering, setBuffering] = useState(false);
   const [error, setError] = useState('');
@@ -266,6 +331,11 @@ export default function PlayerModal({
   const [subsList, setSubsList] = useState([]);
   const [subsLoading, setSubsLoading] = useState(false);
   const [activeSubUrl, setActiveSubUrl] = useState('');
+
+  const [hlsAudioTracks, setHlsAudioTracks] = useState([]);
+  const [activeAudioTrack, setActiveAudioTrack] = useState(-1);
+  const [hlsSubTracks, setHlsSubTracks] = useState([]);
+  const [activeHlsSubTrack, setActiveHlsSubTrack] = useState(-1);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -321,9 +391,12 @@ export default function PlayerModal({
   const incomingKey = getSessionKey(session);
   useEffect(() => {
     if (!session || incomingKey === lastSessionKeyRef.current) return;
+    const nextLang = session.lang || preferences?.default_lang || 'es-MX';
     lastSessionKeyRef.current = incomingKey;
+    activeSessionLangRef.current = nextLang;
+    prefetchedNextRef.current = '';
     setActiveSession(session);
-    setLang(session.lang || preferences?.default_lang || 'es-MX');
+    setLang(nextLang);
     setExcluded([]);
     setNextCountdown(null);
     setAutoNextCancelled(false);
@@ -333,6 +406,7 @@ export default function PlayerModal({
     latestProgressRef.current = null;
   }, [incomingKey, preferences?.default_lang, session]);
 
+  const activeSessionKey = getSessionKey(activeSession);
   const isLive = activeSession.mode === 'live';
   const sessionMedia = activeSession.media;
   const sessionTmdbId = activeSession.tmdb_id;
@@ -488,12 +562,14 @@ export default function PlayerModal({
     setAutoNextCancelled(false);
     setOpenSheet('');
     setExcluded([]);
+    prefetchedNextRef.current = '';
     resumeTimeRef.current = 0;
     lastSavedRef.current = 0;
     lastSavedPosRef.current = -1;
     latestProgressRef.current = null;
     const nextWithLang = { ...nextEpisode, lang, startAt: 0 };
     lastSessionKeyRef.current = getSessionKey(nextWithLang);
+    activeSessionLangRef.current = lang;
     setActiveSession(nextWithLang);
     onPlayNext?.(nextWithLang);
   }, [lang, nextEpisode, onPlayNext, persistProgress]);
@@ -531,6 +607,10 @@ export default function PlayerModal({
       setQualityLevels([]);
       setSelectedQuality(-1);
       setActiveTier(0);
+      setHlsAudioTracks([]);
+      setActiveAudioTrack(-1);
+      setHlsSubTracks([]);
+      setActiveHlsSubTrack(-1);
       setCurrentTime(0);
       setDuration(0);
       setBufferedEnd(0);
@@ -591,17 +671,24 @@ export default function PlayerModal({
     ]
   );
 
+  // Solo recarga el stream al abrir un título o episodio nuevo (no al cambiar pista interna del .m3u8)
   useEffect(() => {
-    loadStream(lang, []);
-  }, [lang, loadStream]);
+    loadStream(activeSessionLangRef.current || 'es-MX', []);
+  }, [activeSessionKey, loadStream]);
 
   const loadSubs = useCallback(() => {
+    const reqId = ++subsReqIdRef.current;
     setSubsList([]);
     setActiveSubUrl('');
-    if (isLive) return;
+    if (isLive) {
+      setSubsLoading(false);
+      return;
+    }
     setSubsLoading(true);
     const prefLang = subsPrefRef.current.lang;
-    const reqLangs = Array.from(new Set(['es', 'en', ...(prefLang ? [prefLang] : [])])).join(',');
+    const reqLangs = Array.from(
+      new Set(['es', 'en', 'pt', 'fr', 'de', ...(prefLang ? [prefLang] : [])])
+    ).join(',');
 
     api
       .subs({
@@ -613,24 +700,35 @@ export default function PlayerModal({
         langs: reqLangs,
       })
       .then((res) => {
+        if (reqId !== subsReqIdRef.current) return;
         if (!res?.ok || !Array.isArray(res.subs)) return;
-        const list = res.subs.slice(0, 12);
+        const list = res.subs.slice(0, 24);
         setSubsList(list);
         if (subsPrefRef.current.enabled && list.length > 0) {
           const targetLang = subsPrefRef.current.lang;
           const match = targetLang
             ? list.find((s) =>
-                String(s.language || '').toLowerCase().startsWith(targetLang)
+                normalizeLangToken(s.language || '').startsWith(targetLang)
               )
             : list[0];
           const chosen = match || list[0];
-          if (chosen?.file_id) {
-            setActiveSubUrl(`/api/subs/download?file_id=${chosen.file_id}`);
+          const chosenUrl = buildSubUrl(chosen);
+          if (chosenUrl) {
+            if (hlsRef.current) {
+              hlsRef.current.subtitleTrack = -1;
+              hlsRef.current.subtitleDisplay = false;
+            }
+            setActiveHlsSubTrack(-1);
+            setActiveSubUrl(chosenUrl);
           }
         }
       })
       .catch(() => {})
-      .finally(() => setSubsLoading(false));
+      .finally(() => {
+        if (reqId === subsReqIdRef.current) {
+          setSubsLoading(false);
+        }
+      });
   }, [isLive, sessionEpisode, sessionImdbId, sessionMedia, sessionSeason, sessionTmdbId]);
 
   useEffect(() => {
@@ -641,7 +739,10 @@ export default function PlayerModal({
     const video = videoRef.current;
     if (!video || !video.textTracks) return;
     for (let i = 0; i < video.textTracks.length; i += 1) {
-      video.textTracks[i].mode = activeSubUrl ? 'showing' : 'hidden';
+      const track = video.textTracks[i];
+      if (track.label === 'Subtítulos Alden') {
+        track.mode = activeSubUrl ? 'showing' : 'hidden';
+      }
     }
   }, [activeSubUrl, sources, activeIdx]);
 
@@ -652,12 +753,20 @@ export default function PlayerModal({
       setQualityLevels([]);
       setSelectedQuality(-1);
       setActiveTier(0);
+      setHlsAudioTracks([]);
+      setActiveAudioTrack(-1);
+      setHlsSubTracks([]);
+      setActiveHlsSubTrack(-1);
       return;
     }
 
     setQualityLevels([]);
     setSelectedQuality(-1);
     setActiveTier(0);
+    setHlsAudioTracks([]);
+    setActiveAudioTrack(-1);
+    setHlsSubTracks([]);
+    setActiveHlsSubTrack(-1);
     setBuffering(true);
     destroyHls();
 
@@ -696,7 +805,7 @@ export default function PlayerModal({
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: isLive,
-        backBufferLength: 60,
+        backBufferLength: isTvMode() ? 30 : 60,
         maxBufferLength: 20,
         startFragPrefetch: true,
         manifestLoadingTimeOut: 6000,
@@ -714,6 +823,11 @@ export default function PlayerModal({
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         const options = buildQualityOptions(hls.levels || []);
         setQualityLevels(options);
+        setHlsAudioTracks(Array.isArray(hls.audioTracks) ? [...hls.audioTracks] : []);
+        setActiveAudioTrack(typeof hls.audioTrack === 'number' ? hls.audioTrack : -1);
+        setHlsSubTracks(Array.isArray(hls.subtitleTracks) ? [...hls.subtitleTracks] : []);
+        setActiveHlsSubTrack(typeof hls.subtitleTrack === 'number' ? hls.subtitleTrack : -1);
+
         const preferred = pickPreferredQualityOption(options, preferredQualityRef.current);
         if (preferred) {
           hls.currentLevel = preferred.index;
@@ -731,6 +845,34 @@ export default function PlayerModal({
           setBuffering(false);
         });
       });
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_evt, data) => {
+        const list = Array.isArray(data?.audioTracks) ? data.audioTracks : hls.audioTracks || [];
+        setHlsAudioTracks([...list]);
+        if (typeof hls.audioTrack === 'number') {
+          setActiveAudioTrack(hls.audioTrack);
+        }
+      });
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_evt, data) => {
+        if (typeof data?.id === 'number') {
+          setActiveAudioTrack(data.id);
+        }
+      });
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_evt, data) => {
+        const list = Array.isArray(data?.subtitleTracks)
+          ? data.subtitleTracks
+          : hls.subtitleTracks || [];
+        setHlsSubTracks([...list]);
+        if (typeof hls.subtitleTrack === 'number') {
+          setActiveHlsSubTrack(hls.subtitleTrack);
+        }
+      });
+      if (Hls.Events.SUBTITLE_TRACK_SWITCH) {
+        hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_evt, data) => {
+          if (typeof data?.id === 'number') {
+            setActiveHlsSubTrack(data.id);
+          }
+        });
+      }
       hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
         const lvl = hls.levels?.[data.level];
         if (lvl) {
@@ -1101,6 +1243,29 @@ export default function PlayerModal({
       if (!isLive && pos >= 5) {
         latestProgressRef.current = { pos, payload: buildProgressPayload(pos, dur) };
       }
+      // Pre-resolución silenciosa del siguiente episodio al llegar al 70%
+      if (!isLive && nextEpisode && dur > 60 && pos / dur >= 0.7 && nextEpisode.tmdb_id) {
+        const nextKey = `${nextEpisode.media || 'tv'}:${nextEpisode.tmdb_id}:${nextEpisode.season ?? 1}:${nextEpisode.episode ?? 1}:${lang}`;
+        if (prefetchedNextRef.current !== nextKey) {
+          prefetchedNextRef.current = nextKey;
+          fetch('/api/stream/prefetch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              media: nextEpisode.media || 'tv',
+              tmdb_id: String(nextEpisode.tmdb_id),
+              lang,
+              season: Number(nextEpisode.season ?? 1),
+              episode: Number(nextEpisode.episode ?? 1),
+            }),
+            keepalive: true,
+          }).catch(() => {
+            if (prefetchedNextRef.current === nextKey) {
+              prefetchedNextRef.current = '';
+            }
+          });
+        }
+      }
     }
     if (video.buffered?.length) {
       try {
@@ -1135,15 +1300,71 @@ export default function PlayerModal({
     loadStream(lang, nextEx, true);
   };
 
+  const handleSelectAudioTrack = (track) => {
+    if (!hlsRef.current || typeof track?.id !== 'number') return;
+    hlsRef.current.audioTrack = track.id;
+    setActiveAudioTrack(track.id);
+    showHud(`Audio: ${track.name || track.lang || `Pista ${track.id + 1}`}`);
+    setOpenSheet('');
+    revealControls();
+  };
+
+  const handleSelectHlsSubTrack = (track) => {
+    if (!hlsRef.current || typeof track?.id !== 'number') return;
+    setActiveSubUrl('');
+    hlsRef.current.subtitleDisplay = true;
+    hlsRef.current.subtitleTrack = track.id;
+    setActiveHlsSubTrack(track.id);
+    showHud(`Subtítulos: ${track.name || track.lang || `Pista ${track.id + 1}`}`);
+    setOpenSheet('');
+    revealControls();
+  };
+
+  const handleDisableSubtitles = () => {
+    setActiveSubUrl('');
+    if (hlsRef.current) {
+      hlsRef.current.subtitleTrack = -1;
+      hlsRef.current.subtitleDisplay = false;
+    }
+    setActiveHlsSubTrack(-1);
+    showHud('Subtítulos desactivados');
+    setOpenSheet('');
+    revealControls();
+  };
+
   const handleSwitchLanguage = (code) => {
     if (code === lang) {
       setOpenSheet('');
       return;
     }
+
+    // Cambio instantáneo si el .m3u8 actual ya incluye una pista en ese idioma
+    if (!useEmbed && hlsRef.current) {
+      const tracks = hlsRef.current.audioTracks?.length
+        ? hlsRef.current.audioTracks
+        : hlsAudioTracks;
+      const match = findMatchingAudioTrack(tracks, code);
+      if (match) {
+        hlsRef.current.audioTrack = match.id;
+        setActiveAudioTrack(match.id);
+        activeSessionLangRef.current = code;
+        setLang(code);
+        const label =
+          languages?.find((l) => l.code === code)?.label_es || match.track?.name || code;
+        showHud(`Audio: ${label} (al instante)`);
+        setOpenSheet('');
+        revealControls();
+        return;
+      }
+    }
+
+    // Solo consulta otro proveedor cuando el stream actual no trae ese idioma
     rememberCurrentTime();
+    activeSessionLangRef.current = code;
     setExcluded([]);
     setOpenSheet('');
     setLang(code);
+    loadStream(code, []);
   };
 
   const handleSelectSource = (idx) => {
@@ -1163,6 +1384,7 @@ export default function PlayerModal({
     languages?.find((l) => l.code === lang)?.label_es || lang;
 
   const showOverlay = !locked && (controlsVisible || loading || Boolean(error) || Boolean(openSheet));
+  const hasAnySubs = (!useEmbed && hlsSubTracks.length > 0) || subsList.length > 0;
 
   return (
     <div
@@ -1184,7 +1406,7 @@ export default function PlayerModal({
         <video
           ref={videoRef}
           className="nf-video"
-          style={{ filter: `brightness(${brightness})` }}
+          style={Math.abs(brightness - 1) > 0.01 ? { filter: `brightness(${brightness})` } : undefined}
           playsInline
           preload="auto"
           crossOrigin="anonymous"
@@ -1228,7 +1450,7 @@ export default function PlayerModal({
               kind="subtitles"
               src={activeSubUrl}
               default
-              label="Subtítulos"
+              label="Subtítulos Alden"
             />
           )}
         </video>
@@ -1778,6 +2000,29 @@ export default function PlayerModal({
               <div className="nf-sheet-cols">
                 {!isLive && (
                   <div className="nf-sheet-section">
+                    {!useEmbed && hlsAudioTracks.length > 1 && (
+                      <div className="nf-sheet-subsection" style={{ marginTop: 0, marginBottom: 14 }}>
+                        <div className="nf-sheet-label">Pistas del video (cambio al instante)</div>
+                        <div className="nf-sheet-options">
+                          {hlsAudioTracks.map((t, idx) => {
+                            const tid = typeof t.id === 'number' ? t.id : idx;
+                            const active = activeAudioTrack === tid;
+                            return (
+                              <button
+                                key={`hls-audio-${tid}`}
+                                type="button"
+                                className={`nf-option-btn ${active ? 'active' : ''}`}
+                                onClick={() => handleSelectAudioTrack({ ...t, id: tid })}
+                              >
+                                <span>{t.name || t.lang || `Pista ${tid + 1}`}</span>
+                                {active && <Check size={16} />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="nf-sheet-label">Audio (idioma)</div>
                     <div className="nf-sheet-options">
                       {(languages || []).map((l) => {
@@ -1881,6 +2126,34 @@ export default function PlayerModal({
                       Subtítulos
                     </div>
                     <div className="nf-sheet-options">
+                      {hasAnySubs && (
+                        <button
+                          type="button"
+                          className={`nf-option-btn ${activeSubUrl === '' && activeHlsSubTrack === -1 ? 'active' : ''}`}
+                          onClick={handleDisableSubtitles}
+                        >
+                          <span>Desactivados</span>
+                          {activeSubUrl === '' && activeHlsSubTrack === -1 && <Check size={16} />}
+                        </button>
+                      )}
+
+                      {!useEmbed &&
+                        hlsSubTracks.map((t, idx) => {
+                          const tid = typeof t.id === 'number' ? t.id : idx;
+                          const active = activeSubUrl === '' && activeHlsSubTrack === tid;
+                          return (
+                            <button
+                              key={`hls-sub-${tid}`}
+                              type="button"
+                              className={`nf-option-btn ${active ? 'active' : ''}`}
+                              onClick={() => handleSelectHlsSubTrack({ ...t, id: tid })}
+                            >
+                              <span>{t.name || t.lang || `Pista ${tid + 1}`} (integrado)</span>
+                              {active && <Check size={16} />}
+                            </button>
+                          );
+                        })}
+
                       {subsLoading ? (
                         <div className="nf-sheet-meta">Buscando subtítulos…</div>
                       ) : subsList.length === 0 ? (
@@ -1889,45 +2162,35 @@ export default function PlayerModal({
                           className="nf-option-btn nf-option-action"
                           onClick={loadSubs}
                         >
-                          <span>Sin subtítulos (Reintentar)</span>
+                          <span>{hasAnySubs ? 'Buscar subtítulos externos' : 'Sin subtítulos (Reintentar)'}</span>
                           <RefreshCw size={15} />
                         </button>
                       ) : (
-                        <>
-                          <button
-                            type="button"
-                            className={`nf-option-btn ${activeSubUrl === '' ? 'active' : ''}`}
-                            onClick={() => {
-                              setActiveSubUrl('');
-                              showHud('Subtítulos desactivados');
-                              setOpenSheet('');
-                              revealControls();
-                            }}
-                          >
-                            <span>Desactivados</span>
-                            {activeSubUrl === '' && <Check size={16} />}
-                          </button>
-                          {subsList.map((s) => {
-                            const subUrl = `/api/subs/download?file_id=${s.file_id}`;
-                            const active = activeSubUrl === subUrl;
-                            return (
-                              <button
-                                key={s.file_id}
-                                type="button"
-                                className={`nf-option-btn ${active ? 'active' : ''}`}
-                                onClick={() => {
-                                  setActiveSubUrl(subUrl);
-                                  showHud(`Subtítulos: ${s.label || s.language}`);
-                                  setOpenSheet('');
-                                  revealControls();
-                                }}
-                              >
-                                <span>{s.label || s.language}</span>
-                                {active && <Check size={16} />}
-                              </button>
-                            );
-                          })}
-                        </>
+                        subsList.map((s) => {
+                          const subUrl = buildSubUrl(s);
+                          const active = activeSubUrl === subUrl;
+                          return (
+                            <button
+                              key={s.file_id}
+                              type="button"
+                              className={`nf-option-btn ${active ? 'active' : ''}`}
+                              onClick={() => {
+                                if (hlsRef.current) {
+                                  hlsRef.current.subtitleTrack = -1;
+                                  hlsRef.current.subtitleDisplay = false;
+                                }
+                                setActiveHlsSubTrack(-1);
+                                setActiveSubUrl(subUrl);
+                                showHud(`Subtítulos: ${s.label || s.language}`);
+                                setOpenSheet('');
+                                revealControls();
+                              }}
+                            >
+                              <span>{s.label || s.language}</span>
+                              {active && <Check size={16} />}
+                            </button>
+                          );
+                        })
                       )}
                     </div>
                   </div>
