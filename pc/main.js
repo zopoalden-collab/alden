@@ -8,6 +8,7 @@ const {
   Menu,
   globalShortcut,
   ipcMain,
+  nativeTheme,
   shell,
 } = require('electron');
 
@@ -147,6 +148,8 @@ function createWindow() {
     minHeight: 560,
     backgroundColor: '#000000',
     autoHideMenuBar: true,
+    fullscreen: true,
+    fullscreenable: true,
     show: false,
     icon: path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
@@ -165,7 +168,7 @@ function createWindow() {
 
   mainWindow = new BrowserWindow(winOpts);
 
-  if (cfg.maximized) {
+  if (cfg.maximized && !winOpts.fullscreen) {
     mainWindow.maximize();
   }
 
@@ -207,27 +210,36 @@ function createWindow() {
 
   mainWindow.on('close', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    saveConfig({
+    const isMax = mainWindow.isMaximized();
+    const isFull = mainWindow.isFullScreen();
+    const patch = {
       serverUrl,
-      maximized: mainWindow.isMaximized(),
-      bounds: mainWindow.isMaximized() ? undefined : mainWindow.getBounds(),
-    });
+      maximized: isFull ? readConfig().maximized : isMax,
+    };
+    if (!isMax && !isFull) {
+      patch.bounds = mainWindow.getBounds();
+    }
+    saveConfig(patch);
   });
 
   // Keyboard shortcuts
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
-    if (input.key === 'F11') {
+    const key = String(input.key || '');
+    const isF11 = key === 'F11' || input.code === 'F11';
+    const isAltEnter = input.alt && (key === 'Enter' || input.code === 'Enter');
+
+    if ((isF11 || isAltEnter) && !input.isAutoRepeat) {
       event.preventDefault();
       mainWindow.setFullScreen(!mainWindow.isFullScreen());
-    } else if (input.key === 'F5') {
+    } else if ((key === 'F5' || input.code === 'F5') && !input.isAutoRepeat) {
       event.preventDefault();
       if (loadingOffline) {
         loadServer(serverUrl);
       } else {
         mainWindow.reload();
       }
-    } else if (input.control && input.shift && input.key.toLowerCase() === 's') {
+    } else if (input.control && input.shift && key.toLowerCase() === 's') {
       event.preventDefault();
       showOfflineScreen('config');
     }
@@ -270,6 +282,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.alden.pc');
+    nativeTheme.themeSource = 'dark';
     createWindow();
 
     try {
